@@ -1,0 +1,124 @@
+<!doctype html><meta charset=utf-8><title>Parachute</title>
+<link rel=icon href=/logo.svg>
+<style>
+:root{--ink:#0b0f14;--panel:#121923;--line:#223042;--text:#e6edf3;--muted:#8b9bad;--signal:#3dffa2;--amber:#ffb020;--stop:#ff4d4f}
+*{box-sizing:border-box}body{font:13px/1.45 ui-monospace,Consolas,monospace;margin:0;padding:10px;background:var(--ink);color:var(--text)}
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}header img{width:34px;height:34px}h1{font-size:18px;letter-spacing:.12em;margin:0}
+h2{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+button,select,input,a.b{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 10px;text-decoration:none;cursor:pointer}
+button:hover,a.b:hover{border-color:var(--signal)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--signal)}
+#stop{margin-left:auto;background:var(--stop);border-color:var(--stop);color:#fff;font-size:17px;font-weight:700;padding:6px 18px}
+.pill{border:1px solid var(--line);border-radius:999px;padding:2px 10px}.ok{color:var(--signal)}.warn{color:var(--amber)}.bad{color:var(--stop)}.muted{color:var(--muted)}
+.ban{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--amber);border-radius:8px;padding:8px 10px;margin-bottom:8px}#halt{border-color:var(--stop)}[hidden]{display:none!important}
+main{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:10px}@media(max-width:900px){main{grid-template-columns:1fr}}
+section,details{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px;min-width:0}
+pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}#cmd{width:calc(100% - 64px)}
+#img{width:100%;min-height:60px;cursor:crosshair;border:1px solid var(--line);display:block;margin-top:6px}
+table{border-collapse:collapse;width:100%}td{border-top:1px solid var(--line);padding:3px 6px 3px 0;vertical-align:top;overflow-wrap:anywhere}td button{padding:0 6px}td:has(>button){white-space:nowrap;overflow-wrap:normal;width:1px}#img:not([src]){visibility:hidden}
+.scroll{max-height:260px;overflow:auto}ol{margin:4px 0;padding-left:20px}li{margin-bottom:6px}polyline{fill:none;stroke:var(--signal);stroke-width:1.5}code{color:var(--muted);overflow-wrap:anywhere}
+</style>
+<header>
+  <img src=/logo.svg alt=""><h1>PARACHUTE</h1><span class=muted>Agents at the controls.</span>
+  <span id=st class=pill role=status>…</span><button id=fix hidden>Fix</button>
+  <button id=stop title="Stop loops, detach from the browser, block the agent (Esc)">STOP <small>Esc</small></button>
+</header>
+<div class=ban id=halt hidden><b class=bad>STOPPED.</b> The agent is blocked until you resume.<button data-c=resume>Resume</button></div>
+<div class=ban id=dlg hidden><b class=warn>Dialog:</b><span id=dlgm></span><button data-c="dialog dismiss">Stay / Cancel</button><button data-c="dialog accept">Leave / OK</button></div>
+<div class=ban id=hid hidden><b class=warn>The controlled tab is hidden,</b> so games freeze. Bring its window to the front, or start Edge with Setup step 1.</div>
+<details id=setup><summary>Setup</summary>
+  <ol>
+    <li><button data-c=launch data-o=sout>Start Edge with Parachute</button> Close every Edge window first. Extension and anti-freeze flags, for this run.</li>
+    <li><button data-c=setup data-o=sout>Install permanently</button> Once: Developer mode → Load unpacked → paste the copied path.</li>
+    <li><button data-c=selftest data-o=sout>Run test</button> Pass/fail for connection, page script, screenshot, visibility.</li>
+  </ol>
+  <code id=flags></code><pre id=sout></pre>
+</details>
+<main>
+<div>
+  <section><h2>Command</h2><input id=cmd placeholder="go 127.0.0.1:7788/game ; shot" aria-label="command" autofocus> <button id=runb>run</button><pre id=out></pre></section>
+  <section><h2>View <span id=xy></span></h2><button id=snap>shot</button> <label><input type=checkbox id=live> live 1 fps</label> <span class=muted>click the picture to build a click command</span><img id=img alt="controlled tab"></section>
+  <section><h2>Action log <a class=b href=/log.json>export</a></h2><div class=scroll><table id=log></table></div></section>
+</div>
+<div>
+  <section><h2>Loops and saved scripts</h2><div class=scroll><table id=loops></table></div></section>
+  <section><h2>Data <a class=b href=/data.csv>CSV</a></h2><div class=scroll><table id=data></table></div><div class=muted>record with <code>log NAME VALUE</code></div></section>
+  <section><h2>Overlay</h2>
+    size <select data-k=size><option>0.75<option>1<option>1.5<option>2</select>
+    label <select data-k=label><option>full<option>short<option>off</select>
+    colour <select data-k=theme><option>auto<option>white<option>black</select>
+    tab banner <select data-k=border><option>on<option>off</select></section>
+  <section><h2>Tabs</h2><pre id=tabs></pre></section>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const api = s => fetch('/do', { method: 'POST', headers: { 'x-parachute': '1' }, body: JSON.stringify({ s, src: 'ui' }) }).then(r => r.json());
+let vp = [1, 1], seen = {}, state = {};
+const changed = (k, v) => { const j = JSON.stringify(v); if (seen[k] === j) return false; seen[k] = j; return true; };
+async function snap() { const r = await fetch('/shot?' + Date.now()); if (!r.ok) return; vp = r.headers.get('x-vp').split('x'); URL.revokeObjectURL($('img').src); $('img').src = URL.createObjectURL(await r.blob()); }
+async function run(s, out = 'out') {
+  const o = $(out); o.textContent = '…';
+  const r = await api(s).catch(e => ({ text: '!' + e.message, imgs: [] }));
+  o.textContent = r.text || 'ok'; o.className = r.text.startsWith('!') ? 'bad' : '';
+  const m = r.text.match(/shot (\d+)x(\d+)/); if (m) vp = [m[1], m[2]];
+  if (r.imgs[0]) $('img').src = 'data:image/png;base64,' + r.imgs[0];
+  tick();
+}
+const el = (tag, text, parent) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; parent?.append(e); return e; };
+const btn = (tr, text, cmd) => { el('button', text, el('td', undefined, tr)).onclick = () => run(cmd); };
+const num = s => { const m = /^\s*(-?[\d.,]+)\s*([KMB])?/i.exec(s); return m ? parseFloat(m[1].replace(/,/g, '')) * ({ K: 1e3, M: 1e6, B: 1e9 }[m[2]?.toUpperCase()] || 1) : NaN; };
+function spark(values) {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'polyline'), v = values.map(num).filter(isFinite).slice(-60);
+  s.setAttribute('width', 120); s.setAttribute('height', 22);
+  if (v.length > 1) { const lo = Math.min(...v), d = Math.max(...v) - lo || 1; p.setAttribute('points', v.map((x, i) => `${i * 120 / (v.length - 1)},${20 - (x - lo) / d * 18}`).join(' ')); s.append(p); }
+  return s;
+}
+function draw(s) {
+  state = s;
+  const up = s.up;
+  $('st').textContent = up ? (s.own ? '● own browser' : '● connected') : s.edge ? '● Edge is running, extension not connected' : '● Edge not running';
+  $('st').className = 'pill ' + (up ? 'ok' : 'bad');
+  $('fix').hidden = up || s.own; $('fix').textContent = s.edge ? 'Install extension' : 'Start Edge';
+  $('halt').hidden = !s.halted; $('hid').hidden = s.vis !== 'hidden';
+  $('dlg').hidden = !s.dialog; if (s.dialog) $('dlgm').textContent = `${s.dialog.type}: ${s.dialog.message || '(no text)'}`;
+  $('flags').textContent = 'msedge ' + s.flags.join(' ');
+  $('tabs').textContent = s.tabs.map(t => `${t.id}${t.cur ? '*' : ' '} ${t.title} ${t.url}`).join('\n');
+  for (const sel of document.querySelectorAll('[data-k]')) if (document.activeElement !== sel) sel.value = sel.dataset.k === 'border' ? (s.cfg.border ? 'on' : 'off') : s.cfg[sel.dataset.k] ?? 'auto';
+  if (changed('loops', s.loops)) $('loops').replaceChildren(...s.loops.map(l => {
+    const tr = el('tr'), info = el('td', undefined, tr);
+    el('b', l.name, info); el('span', `${l.on ? ' ● running' : ''}  n=${l.n} every=${l.every}${l.max ? ' max=' + l.max : ''}`, info).className = l.on ? 'ok' : 'muted';
+    el('div', l.body, info).className = 'muted'; if (l.err || l.last) el('div', l.err ? '!' + l.err : l.last, info).className = l.err ? 'bad' : '';
+    if (l.trigger) btn(tr, 'off', 'off ' + l.name); else { btn(tr, l.on ? 'stop' : 'start', (l.on ? 'stop ' : 'start ') + l.name); btn(tr, 'once', 'run ' + l.name); btn(tr, 'dry', 'dry ' + l.name); btn(tr, 'rm', 'rm ' + l.name); }
+    return tr;
+  }));
+  if (changed('data', s.data.at(-1)?.t)) {
+    const by = {}; for (const d of s.data) (by[d.n] ||= []).push(d.v);
+    $('data').replaceChildren(...Object.entries(by).map(([n, v]) => { const tr = el('tr'); el('td', n, tr); el('td', v.at(-1), tr); el('td', '×' + v.length, tr).className = 'muted'; el('td', undefined, tr).append(spark(v)); return tr; }));
+  }
+  if (changed('log', s.log.at(-1)?.t)) $('log').replaceChildren(...s.log.slice().reverse().map(e => {
+    const tr = el('tr'); el('td', `${new Date(e.t).toLocaleTimeString()} ${e.src} ${e.ms}ms`, tr).className = 'muted';
+    const td = el('td', e.cmd.slice(0, 200), tr); el('div', e.out, td).className = e.ok ? 'muted' : 'bad';
+    btn(tr, 'replay', e.cmd);
+    return tr;
+  }));
+}
+let busy = false;
+async function tick() {
+  if (busy) return; busy = true;
+  try { draw(await fetch('/state').then(r => r.json())); if ($('live').checked) await snap(); }
+  catch { $('st').textContent = '● daemon not running (node parachute.mjs)'; $('st').className = 'pill bad'; }
+  busy = false;
+}
+for (const b of document.querySelectorAll('[data-c]')) b.onclick = () => run(b.dataset.c, b.dataset.o);
+for (const sel of document.querySelectorAll('[data-k]')) sel.onchange = () => { run(`cursor ${sel.dataset.k} ${sel.value}`); sel.blur(); };
+$('fix').onclick = () => { $('setup').open = true; run(state.edge ? 'setup' : 'launch', 'sout'); };
+$('stop').onclick = () => run('panic');
+addEventListener('keydown', e => { if (e.key === 'Escape' && !e.repeat && e.target.tagName !== 'SELECT') run('panic'); });
+$('snap').onclick = snap;
+$('runb').onclick = () => run($('cmd').value);
+$('cmd').onkeydown = e => { if (e.key === 'Enter') run($('cmd').value); };
+const at = e => { const i = $('img'); return `${Math.round(e.offsetX * vp[0] / i.clientWidth)} ${Math.round(e.offsetY * vp[1] / i.clientHeight)}`; };
+$('img').onmousemove = e => $('xy').textContent = at(e);
+$('img').onclick = e => { $('cmd').value = 'click ' + at(e); $('cmd').focus(); };
+setInterval(tick, 1000); tick();
+</script>

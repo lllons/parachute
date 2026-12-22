@@ -1,0 +1,23 @@
+<!doctype html><meta charset=utf-8><title>aim</title>
+<style>body{margin:0;background:#111;color:#eee;font:16px monospace;overflow:hidden}#t{position:absolute;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;background:#f00}#s{position:absolute;left:8px;top:8px}</style>
+<div id=s></div><div id=t></div>
+<script>
+// Aim test: click the red target 20 times. Real (trusted) mouse input only. State: game.*, T() = target centre "x y" in viewport px.
+const G = window.game = { score: 0, misses: 0, goal: 20, done: false, ms: 0, loadedAt: Date.now(), doneAt: 0 };
+const t = document.getElementById('t'), s = document.getElementById('s');
+let x, y, t0;
+const draw = () => s.textContent = G.done ? `DONE ${G.ms}ms hits=${G.score} misses=${G.misses}` : `hits ${G.score}/${G.goal} misses ${G.misses}`;
+const mv = () => { x = 60 + Math.random() * (innerWidth - 120); y = 100 + Math.random() * (innerHeight - 160); t.style.left = x + 'px'; t.style.top = y + 'px'; draw(); };
+window.T = () => Math.round(x) + ' ' + Math.round(y);
+addEventListener('mousedown', e => {
+  if (!e.isTrusted || G.done) return;
+  if (Math.hypot(e.clientX - x, e.clientY - y) <= 30) {
+    t0 ??= performance.now();
+    if (++G.score >= G.goal) { G.done = true; G.ms = Math.round(performance.now() - t0); G.doneAt = Date.now(); }
+    mv();
+  } else { G.misses++; draw(); }
+});
+mv();
+// inside an iframe: tell the parent what input arrived (the smoke test reads this across origins)
+if (parent !== window) for (const t of ['mousedown', 'keydown']) addEventListener(t, e => parent.postMessage(t + ':' + (e.key || e.isTrusted), '*'));
+</script>

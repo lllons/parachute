@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Parachute",
+  "version": "1.1",
+  "description": "Agents at the controls: lets the local Parachute daemon (127.0.0.1:7788) control tabs in this browser.",
+  "permissions": ["debugger", "tabs", "alarms"],
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "Parachute: click to STOP the agent", "default_icon": { "16": "icons/16.png", "48": "icons/48.png" } },
+  "commands": { "stop": { "suggested_key": { "default": "Alt+Shift+X" }, "description": "STOP the agent" } },
+  "background": { "service_worker": "bg.js" }
+}

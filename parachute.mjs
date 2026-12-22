@@ -1,0 +1,636 @@
+// Parachute daemon: drives Chrome over CDP, runs a tiny command language, keeps background loops, serves the control UI.
+// Zero dependencies (Node 22+). Docs: README.md. Tool cheat-sheet: ref.txt.
+import http from 'node:http';
+import fs from 'node:fs';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import readline from 'node:readline';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const DIR = path.dirname(fileURLToPath(import.meta.url));
+const UI = +process.env.PARACHUTE_UI || 7788, DBG = +process.env.PARACHUTE_PORT || 9333;
+const PROFILE = process.env.PARACHUTE_PROFILE || path.join(DIR, 'profile');
+const OWN = process.env.PARACHUTE_OWN === '1'; // default: drive tabs of your own browser through the ext/ extension. 1 = launch a separate Chrome/Edge instead.
+const BROWSERS = [process.env.PARACHUTE_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', process.env.LOCALAPPDATA + '/Google/Chrome/Application/chrome.exe'];
+// Game flags: no background throttling, no occlusion pause, DPR 1 (cheaper frames, css px == device px).
+const FLAGS = ['--remote-debugging-port=' + DBG, '--user-data-dir=' + PROFILE, '--no-first-run', '--no-default-browser-check', '--force-device-scale-factor=1', '--force-color-profile=srgb',
+  '--window-size=1280,800', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling',
+  '--disable-features=CalculateNativeWinOcclusion', '--autoplay-policy=no-user-gesture-required', 'about:blank'];
+
+let CURSOR = process.env.PARACHUTE_CURSOR !== '0'; // in-page overlay showing the agent's pointer + action (cursor.js); `cursor off` or PARACHUTE_CURSOR=0 disables
+const OVERLAY = fs.readFileSync(path.join(DIR, 'cursor.js'), 'utf8');
+const SET = path.join(DIR, 'data', 'settings.json'), CSV = path.join(DIR, 'data', 'log.csv');
+const CFG = { size: 1, label: 'full', border: true, ...(fs.existsSync(SET) ? JSON.parse(fs.readFileSync(SET, 'utf8')) : {}) }; // overlay look, kept across restarts
+const overlay = () => `window.__plc=${JSON.stringify(CFG)};window.__pl&&__pl({cfg:window.__plc});` + OVERLAY;
+fs.mkdirSync(path.join(DIR, 'data'), { recursive: true });
+const TO = +process.env.PARACHUTE_TIMEOUT || 8000; // no CDP call may hang longer than this (a "Leave site?" dialog or a frozen tab used to hang it forever)
+const edgeUp = () => /msedge\.exe/i.test(spawnSync('tasklist', ['/FI', 'IMAGENAME eq msedge.exe', '/NH'], { encoding: 'utf8' }).stdout || '');
+const EDGE = BROWSERS.find(p => p && /msedge/.test(p) && fs.existsSync(p)), EXT_DIR = path.join(DIR, 'ext');
+// what `launch` starts Edge with: the bridge extension + flags that keep a covered window running (otherwise the game tab goes `hidden` and freezes)
+const EDGE_ARGS = ['--profile-directory=Default', '--load-extension=' + EXT_DIR, '--disable-features=DisableLoadExtensionCommandLineSwitch,CalculateNativeWinOcclusion',
+  '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const AsyncFn = (async () => {}).constructor;
+const fmt = v => v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v);
+const SKIP = Symbol('skip');
+
+// ---------- CDP ----------
+let ws, ext = null, rdy, nid = 0, cur = null, waiters = [], dlg = null, actedT = 0, LIVE = true, halted = false; // dlg: open JS/beforeunload dialog; actedT: last command that could change the page; LIVE: looks may use the live frame; halted: the user pressed STOP
+const pend = new Map(), sess = new Map(); // sess: targetId -> sessionId
+// cross-origin iframes (where most web games live) do not get input sent to the page: each has its own session
+const kids = new Map(), focus = new Map(); // iframe session -> {frameId, parent session}; tab session -> session last clicked (keys go there)
+const AUTO = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true };
+const rootOf = s => kids.has(s) ? rootOf(kids.get(s).parent) : s;
+const forget = root => { for (const id of [...kids.keys()].filter(id => rootOf(id) === root)) kids.delete(id); focus.delete(root); };
+const dlgMsg = () => `the tab shows a dialog ("${dlg.message || dlg.type}"): run "dialog dismiss" to stay on the page or "dialog accept" to leave`;
+const raw = (method, params = {}, sessionId) => new Promise((res, rej) => {
+  if (dlg && rootOf(sessionId) === dlg.sid && method !== 'Page.handleJavaScriptDialog') return rej(new Error(dlgMsg())); // a modal dialog blocks everything: fail at once instead of hanging
+  const id = ++nid, t = setTimeout(() => { pend.delete(id); rej(new Error(`${method} timed out after ${TO / 1000}s: ${dlg ? dlgMsg() : 'the tab is frozen or blocked (a covered tab stops rendering: start Edge with "launch" for the anti-freeze flags)'}`)); }, TO);
+  pend.set(id, { res: v => (clearTimeout(t), res(v)), rej: e => (clearTimeout(t), rej(e)) });
+  ws.send(JSON.stringify({ id, method, params, sessionId }));
+});
+
+function onMsg(data) {
+  const m = JSON.parse(data);
+  if (m.panic) return C.panic(); // the extension's toolbar button
+  if (m.id) { const p = pend.get(m.id); pend.delete(m.id); if (p) m.error ? p.rej(new Error(m.error.message)) : p.res(m.result); return; }
+  if (m.method === 'Page.javascriptDialogOpening') dlg = { sid: m.sessionId, type: m.params.type, message: (m.params.message || '').slice(0, 120) };
+  else if (m.method === 'Page.javascriptDialogClosed') dlg = null;
+  else if (m.method === 'Target.attachedToTarget' && m.params.targetInfo.type === 'iframe') {
+    kids.set(m.params.sessionId, { frameId: m.params.targetInfo.targetId, parent: m.sessionId });
+    raw('Target.setAutoAttach', AUTO, m.params.sessionId).catch(() => {}); // nested iframes
+  } else if (m.method === 'Target.detachedFromTarget') {
+    kids.delete(m.params.sessionId);
+    for (const [tab, at] of focus) if (at === m.params.sessionId) focus.delete(tab); // keys would go to a frame that is gone
+  }
+  waiters = waiters.filter(w => !(w.m === m.method && w.sid === m.sessionId) || (w.res(), false));
+}
+const HALTED = 'halted: the user pressed STOP. Ask them before going on, then run "resume"';
+const halt = () => { if (halted) throw new Error(HALTED); };
+function onClose() { for (const p of pend.values()) p.rej(new Error('browser closed')); pend.clear(); sess.clear(); injId.clear(); kids.clear(); focus.clear(); cur = dlg = null; }
+
+async function connect() {
+  if (ws?.readyState === 1) return;
+  if (!OWN) { // wait for the extension (its service worker reconnects within ~30 s if it was asleep)
+    if (!ext && !edgeUp()) throw new Error(`Edge is not running: run "launch" (starts Edge with the Parachute extension and anti-freeze flags), or open http://127.0.0.1:${UI} for setup`);
+    for (let i = 0; i < 175 && !ext; i++) await sleep(200);
+    if (!ext) throw new Error(`Edge is running but the Parachute extension is not connected: run "setup" (one-time install) or close every Edge window and run "launch"; details at http://127.0.0.1:${UI}`);
+    ws = ext; return;
+  }
+  const ver = () => fetch(`http://127.0.0.1:${DBG}/json/version`).then(r => r.json()).catch(() => null);
+  let v = await ver();
+  if (!v) {
+    const exe = BROWSERS.find(p => p && fs.existsSync(p));
+    if (!exe) throw new Error('no Chrome/Edge found; set PARACHUTE_BROWSER');
+    spawn(exe, FLAGS, { detached: true, stdio: 'ignore' }).unref();
+    for (let i = 0; i < 50 && !v; i++) { await sleep(200); v = await ver(); }
+    if (!v) throw new Error('browser did not start');
+  }
+  ws = new WebSocket(v.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('cdp connect failed')); });
+  ws.onmessage = e => onMsg(e.data);
+  ws.onclose = onClose;
+}
+const bsend = async (m, p) => { await connect(); return raw(m, p); };            // browser-level
+const send = async (m, p) => { // current tab; re-attach once if the user dismissed the debugger bar
+  await ready();
+  const at = cur;
+  try { return await raw(m, p, at.sid); }
+  catch (e) { if (!/not attached/i.test(e.message)) throw e; sess.delete(at.id); injId.delete(at.sid); await attach(at.id); return raw(m, p, cur.sid); } // the overlay goes back in too
+};
+// overlay: fire-and-forget updates, pipelined with the input events on the same socket (so they stay in order)
+const ov = o => CURSOR && cur ? raw('Runtime.evaluate', { expression: `window.__pl&&__pl(${JSON.stringify(o)})` }, cur.sid).catch(() => {}) : 0;
+const injId = new Map(); // sid -> new-document script id, so `cursor off` can stop it coming back after a reload
+const inject = async sid => { injId.set(sid, (await raw('Page.addScriptToEvaluateOnNewDocument', { source: overlay() }, sid)).identifier); await raw('Runtime.evaluate', { expression: overlay() }, sid); };
+const uninject = async () => { await Promise.all([...injId].map(([s, identifier]) => raw('Page.removeScriptToEvaluateOnNewDocument', { identifier }, s).catch(() => {}))); injId.clear(); };
+const bare = async f => { await ov({ s: 'hide' }); try { return await f(); } finally { ov({ s: 'show' }); } }; // the agent's own px/shot never see the overlay
+let sampT = 0, sampP = [-99, -99], light = false;
+function sample(x, y, force) { // white overlay, black on a light page: read two pixels beside the pointer (outside its ring and label) once it has rested 250 ms, so moves cost nothing
+  clearTimeout(sampT);
+  sampT = setTimeout(async () => {
+    if (!cur || halted) return; // px would open and attach a tab again after `close` or STOP
+    if (CFG.theme && CFG.theme !== 'auto') return ov({ th: CFG.theme === 'white' ? 'w' : 'k' });
+    if (!CURSOR || (!force && Math.hypot(x - sampP[0], y - sampP[1]) < 24)) return;
+    sampP = [x, y];
+    try {
+      const c = (await px(Math.max(2, x - 28), Math.max(2, y - 28), x, Math.max(2, y - 36))).split(' ').map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+      const L = c.reduce((s, [r, g, b]) => s + .299 * r + .587 * g + .114 * b, 0) / c.length;
+      light = light ? L > 130 : L > 170; // hysteresis so mid-greys do not flicker
+      ov({ th: light ? 'k' : 'w' });
+    } catch {}
+  }, 250);
+}
+const once = (m, ms) => new Promise(res => { const t = setTimeout(res, ms); waiters.push({ m, sid: cur.sid, res: () => { clearTimeout(t); res(); } }); });
+const pages = async () => (await bsend('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
+const liveOff = async () => { if (ws && ws === ext && cur) await raw('Parachute.live', {}, cur.sid).catch(() => {}); };
+async function attach(id) {
+  halt();
+  const changed = cur?.id !== id;
+  if (changed && cur) ov({ s: 'off' }); // leaving a tab: take the overlay off it
+  let sid = sess.get(id);
+  if (!sid) { sid = (await bsend('Target.attachToTarget', { targetId: id, flatten: true })).sessionId; sess.set(id, sid); await raw('Page.enable', {}, sid); forget(sid); await raw('Target.setAutoAttach', AUTO, sid).catch(() => {}); }
+  if (CURSOR && !injId.has(sid)) await inject(sid).catch(() => {});
+  cur = { id, sid };
+  if (changed) { await raw('Page.bringToFront', {}, sid); if (CURSOR) sample(pos[0] || 40, pos[1] || 40, true); } // only on a real tab change: it steals window focus and costs a round trip
+}
+const init = async () => {
+  await connect();
+  if (cur) return;
+  const p = OWN ? await pages() : []; // extension mode never hijacks one of your tabs: no tab picked => open a new blank one
+  await attach(p.length ? p[0].targetId : (await bsend('Target.createTarget', { url: 'about:blank' })).targetId);
+};
+const ready = () => cur && ws?.readyState === 1 ? 0 : (halt(), rdy ??= init().finally(() => rdy = null));
+
+async function ev(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, replMode: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n')[0] || r.exceptionDetails.text);
+  return r.result.value;
+}
+
+// ---------- input ----------
+async function frameAt(x, y) { // the innermost cross-origin iframe under the point, and its offset in the page
+  let s = cur.sid, ox = 0, oy = 0;
+  for (let depth = 0; depth < 5; depth++) {
+    const under = [...kids].filter(([, k]) => k.parent === s);
+    if (!under.length) break;
+    const { backendNodeId: at } = await raw('DOM.getNodeForLocation', { x: Math.round(x - ox), y: Math.round(y - oy) }, s); // respects whatever covers the iframe
+    let hit;
+    for (const [id, k] of under) if ((await raw('DOM.getFrameOwner', { frameId: k.frameId }, s).catch(() => ({}))).backendNodeId === at) { hit = id; break; }
+    if (!hit) break;
+    const [x0, y0] = (await raw('DOM.getBoxModel', { backendNodeId: at }, s)).model.content;
+    s = hit; ox += x0; oy += y0;
+  }
+  return { s, ox, oy };
+}
+// shortcut: each mouse event is routed by its own position, so a drag that leaves an iframe loses its tail; pin the frame on mousePressed if a game needs that.
+let routed = Promise.resolve();
+async function input(method, p) {
+  await ready();
+  if (!kids.size) return send(method, p);
+  const tab = cur.sid, mouse = method === 'Input.dispatchMouseEvent';
+  // routed one after another so events leave in order without waiting for each to be handled; routing gives up after 1 s
+  const f = await (routed = routed.catch(() => {}).then(() => mouse ? Promise.race([frameAt(p.x, p.y).catch(() => null), sleep(1000).then(() => null)]) : null));
+  if (f) { if (p.type === 'mousePressed') focus.set(tab, f.s); return raw(method, { ...p, x: p.x - f.ox, y: p.y - f.oy }, f.s); }
+  return raw(method, p, mouse ? tab : focus.get(tab) || tab);
+}
+const MOD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 }, BTN = { left: 1, right: 2, middle: 4 };
+const held = new Map(), heldBtn = new Set(); let pos = [0, 0];
+const mods = () => [...held.values()].reduce((m, d) => m | (MOD[d.key] || 0), 0);
+const NAMED = { space: [' ', 'Space', 32, ' '], enter: ['Enter', 'Enter', 13, '\r'], esc: ['Escape', 'Escape', 27], tab: ['Tab', 'Tab', 9], backspace: ['Backspace', 'Backspace', 8],
+  delete: ['Delete', 'Delete', 46], left: ['ArrowLeft', 'ArrowLeft', 37], up: ['ArrowUp', 'ArrowUp', 38], right: ['ArrowRight', 'ArrowRight', 39], down: ['ArrowDown', 'ArrowDown', 40],
+  shift: ['Shift', 'ShiftLeft', 16], ctrl: ['Control', 'ControlLeft', 17], alt: ['Alt', 'AltLeft', 18] };
+function K(n) { // shortcut: vk codes for punctuation keys are approximate (letters, digits, arrows, F-keys, modifiers are exact)
+  const l = n.toLowerCase(); let a = NAMED[l];
+  if (!a && n.length === 1) a = [n, /[a-z]/i.test(n) ? 'Key' + n.toUpperCase() : /\d/.test(n) ? 'Digit' + n : '', n.toUpperCase().charCodeAt(0), n];
+  if (!a && /^f\d\d?$/.test(l)) a = [l.toUpperCase(), l.toUpperCase(), 111 + +l.slice(1)];
+  if (!a) throw new Error('unknown key ' + n);
+  return { key: a[0], code: a[1], windowsVirtualKeyCode: a[2], text: a[3] };
+}
+const kev = (down, d) => input('Input.dispatchKeyEvent', { ...d, type: down ? (d.text ? 'keyDown' : 'rawKeyDown') : 'keyUp', text: down ? d.text : undefined, modifiers: mods() });
+const kdown = n => { const d = K(n); held.set(n.toLowerCase(), d); return kev(true, d); };
+const kup = n => { const d = held.get(n.toLowerCase()) || K(n); held.delete(n.toLowerCase()); return kev(false, d); };
+const OVS = { mousePressed: 'down', mouseReleased: 'up', mouseWheel: 'wheel' };
+const mev = (type, x, y, o = {}) => (ov({ s: OVS[type] || (heldBtn.size ? 'drag' : 'move'), x: +x, y: +y }), CURSOR && sample(+x, +y), input('Input.dispatchMouseEvent', { type, x: +x, y: +y, modifiers: mods(), buttons: [...heldBtn].reduce((s, b) => s | BTN[b], 0), ...o }));
+const mdown = (b = 'left', n = 1) => { heldBtn.add(b); return mev('mousePressed', ...pos, { button: b, clickCount: +n }); };
+const mup = (b = 'left', n = 1) => { heldBtn.delete(b); return mev('mouseReleased', ...pos, { button: b, clickCount: +n }); };
+const release = async () => { try { await Promise.all([...[...held.keys()].map(kup), ...[...heldBtn].map(b => mup(b))]); } catch {} held.clear(); heldBtn.clear(); };
+
+// ---------- pixels ----------
+// Never give captureScreenshot a `clip`: to take it Chrome shrinks the page you see to that rectangle (a blank window with a
+// corner of the page in it, and it can stick). So grab the whole view and cut and scale it here.
+const unpng = (b64, rows) => { // 8-bit RGB/RGBA PNG -> raw pixels; `rows` = stop after that many
+  const b = Buffer.from(b64, 'base64'), z = []; let o = 8, w, h, n = 3;
+  while (o < b.length) { const len = b.readUInt32BE(o), type = b.toString('latin1', o + 4, o + 8), d = b.subarray(o + 8, o + 8 + len); if (type === 'IHDR') { w = d.readUInt32BE(0); h = d.readUInt32BE(4); n = d[9] === 6 ? 4 : 3; } else if (type === 'IDAT') z.push(d); o += 12 + len; }
+  const r = zlib.inflateSync(Buffer.concat(z)), line = w * n, H = Math.min(h, rows ?? h), px = Buffer.allocUnsafe(line * H);
+  for (let y = 0; y < H; y++) {
+    const f = r[y * (line + 1)], from = y * (line + 1) + 1, to = y * line;
+    if (!f) { r.copy(px, to, from, from + line); continue; }
+    for (let i = 0; i < line; i++) {
+      const left = i < n ? 0 : px[to + i - n], up = y ? px[to + i - line] : 0;
+      let p = f === 1 ? left : f === 2 ? up : (left + up) >> 1;
+      if (f === 4) { const ul = y && i >= n ? px[to + i - line - n] : 0, a = Math.abs(up - ul), c = Math.abs(left - ul), d = Math.abs(left + up - 2 * ul); p = a <= c && a <= d ? left : c <= d ? up : ul; }
+      px[to + i] = r[from + i] + p;
+    }
+  }
+  return { w, h: H, n, px };
+};
+const chunk = (type, d) => { const head = Buffer.alloc(8), crc = Buffer.alloc(4); head.writeUInt32BE(d.length); head.write(type, 4, 'latin1'); crc.writeUInt32BE(zlib.crc32(d, zlib.crc32(Buffer.from(type)))); return Buffer.concat([head, d, crc]); };
+const cut = (img, [x, y, w, h], s) => { // rectangle of `img` (its pixels) scaled by s, as an RGB PNG; shrinking averages so text stays readable
+  x = Math.min(img.w - 1, Math.max(0, Math.round(x))); y = Math.min(img.h - 1, Math.max(0, Math.round(y)));
+  w = Math.min(img.w - x, Math.round(w)); h = Math.min(img.h - y, Math.round(h));
+  const W = Math.max(1, Math.round(w * s)), H = Math.max(1, Math.round(h * s)), out = Buffer.alloc((W * 3 + 1) * H); // each row starts with filter byte 0
+  const edges = (len, size) => Array.from({ length: len + 1 }, (_, i) => Math.floor(i * size / len)), xs = edges(W, w), ys = edges(H, h);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const x1 = Math.max(xs[i] + 1, xs[i + 1]), y1 = Math.max(ys[j] + 1, ys[j + 1]); let r = 0, g = 0, b = 0;
+    for (let v = ys[j]; v < y1; v++) for (let u = xs[i]; u < x1; u++) { const k = ((y + v) * img.w + x + u) * img.n; r += img.px[k]; g += img.px[k + 1]; b += img.px[k + 2]; }
+    const area = (x1 - xs[i]) * (y1 - ys[j]), o = j * (W * 3 + 1) + 1 + i * 3;
+    out[o] = r / area; out[o + 1] = g / area; out[o + 2] = b / area;
+  }
+  const head = Buffer.alloc(13); head.writeUInt32BE(W, 0); head.writeUInt32BE(H, 4); head[8] = 8; head[9] = 2;
+  return { data: Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(out, { level: 1 })), chunk('IEND', Buffer.alloc(0))]).toString('base64'), size: `${W}x${H}` };
+};
+const view = async () => { // width/height = picture pixels, k = per css px, boxes = what the cursor overlay covers (fetched alongside: one wait, not two)
+  await ready();
+  const [m, o] = await Promise.all([send('Page.getLayoutMetrics'), CURSOR ? raw('Runtime.evaluate', { expression: 'window.__pl&&__pl({s:"boxes"})', returnByValue: true }, cur.sid).catch(() => null) : null]);
+  const v = m.cssVisualViewport, { clientWidth: width, clientHeight: height } = m.visualViewport;
+  return { v, width, height, k: width / v.clientWidth, at: cur?.sid, boxes: CURSOR ? o?.result.value : [] };
+};
+// the extension cuts its pictures itself (native code, little to transfer: see ext/bg.js); own mode cuts them here
+const picture = async (at, o) => { // `at`: stay on this tab, never open another if it closes meanwhile
+  if (ws === ext) return raw('Parachute.picture', o, at);
+  const png = (await raw('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true }, at)).data;
+  if (!o.points) return cut(unpng(png), o.rect, o.scale);
+  const img = unpng(png, Math.max(...o.points.map(p => p[1])) + 1);
+  return { px: o.points.map(([x, y]) => { const i = (Math.min(y, img.h - 1) * img.w + Math.min(x, img.w - 1)) * img.n; return '#' + img.px.toString('hex', i, i + 3); }) };
+};
+let capQ = Promise.resolve(); // one capture at a time, so one command's hide/show of the overlay cannot leak into another's picture
+const locked = f => { const p = capQ.then(f); capQ = p.catch(() => {}); return p; };
+const toPicture = (points, k) => points.map(([x, y]) => [Math.round(x * k), Math.round(y * k)]);
+async function px(...a) { // exact colours: always a fresh capture
+  const { k, at, width, height } = await view(), points = [];
+  for (let i = 0; i + 1 < a.length; i += 2) points.push([+a[i], +a[i + 1]]);
+  return (await locked(() => picture(at, { points: toPicture(points, k), width, height }))).px.join(' ');
+}
+// a live frame has the cursor overlay painted in, so a read under it needs a capture with it hidden
+const covered = (boxes, rects) => !boxes || rects.some(([x, y, w, h]) => boxes.some(([X, Y, W, H]) => x < X + W && x + w > X && y < Y + H && y + h > Y));
+const liveOn = () => LIVE && ws === ext; // own mode has no live frames
+async function look({ at, boxes }, rects, o) { // for script reads (near, still, read): the live frame when it is current and uncovered, else a capture without the cursor
+  const hide = covered(boxes, rects), job = () => picture(at, { ...o, stream: liveOn(), after: liveOn() && !hide ? actedT + 150 : 0 });
+  return locked(() => hide ? bare(job) : job());
+}
+async function shot(s = .4, x = 0, y = 0, w, h, keep) { // with the live frame on, the agent's cursor may be in the picture; `keep` = leave it in (the UI)
+  const { v, k, at, width, height } = await view();
+  const o = { rect: [+x * k, +y * k, (+w || v.clientWidth) * k, (+h || v.clientHeight) * k], scale: +s, width, height, stream: !keep && liveOn(), after: !keep && liveOn() ? actedT + 150 : 0 };
+  const r = await locked(() => keep || o.stream ? picture(at, o) : bare(() => picture(at, o)));
+  return { img: r.data, size: r.size, vp: `${Math.round(v.clientWidth)}x${Math.round(v.clientHeight)}`, live: r.live };
+}
+
+// ---------- reading the screen ----------
+let reader = null; const reads = []; // one long-lived Windows PowerShell doing OCR (ocr.ps1), answering in order
+function ocr(png) {
+  if (!reader) {
+    reader = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', fs.readFileSync(path.join(DIR, 'ocr.ps1'), 'utf8')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    readline.createInterface({ input: reader.stdout }).on('line', line => { const r = reads.shift(); if (!r) return; try { const m = JSON.parse(line); m.e ? r.rej(new Error('ocr: ' + m.e)) : r.res(m.t); } catch (e) { r.rej(e); } });
+    const gone = () => { reader = null; for (const r of reads.splice(0)) r.rej(new Error('ocr stopped (needs Windows 10 or later with an OCR language)')); };
+    reader.on('exit', gone).on('error', gone);
+  }
+  return new Promise((res, rej) => {
+    const t = setTimeout(() => reader?.kill(), 15000);
+    reads.push({ res: v => (clearTimeout(t), res(v)), rej: e => (clearTimeout(t), rej(e)) });
+    reader.stdin.write(png + '\n');
+  });
+}
+async function readText(x = 0, y = 0, w, h) { // text in a box (css px), no box = the whole view
+  const seen = await view(), { v, k, width, height } = seen;
+  w = +w || v.clientWidth; h = +h || v.clientHeight;
+  const up = Math.min(2, 2500 / Math.max(w, h)); // 2x css px: small game text reads worse both smaller and larger (at most ~2600 px a side)
+  return ocr((await look(seen, [[+x, +y, w, h]], { rect: [x * k, y * k, w * k, h * k], scale: up / k, width, height, png: true })).data);
+}
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const differs = (a, b, by) => rgb(a).some((v, i) => Math.abs(v - rgb(b)[i]) > by);
+async function near(...a) { // near(x, y, '#rrggbb', x2, y2, '#...'): every point looks that colour (live frames are JPEG, so within 16)
+  const points = [], want = [];
+  for (let i = 0; i + 2 < a.length; i += 3) { points.push([+a[i], +a[i + 1]]); want.push(a[i + 2]); }
+  if (!points.length) throw new Error("near(x, y, '#rrggbb')");
+  const seen = await view(), { k, width, height } = seen, got = (await look(seen, points.map(p => [...p, 1, 1]), { points: toPicture(points, k), width, height })).px;
+  return got.every((c, i) => !differs(c, want[i], 16));
+}
+const stills = new Map(); // box -> { px, since, at }
+async function still(ms, x = 0, y = 0, w, h) { // true once the box has looked the same for ms (sampled on a 16x10 grid)
+  const seen = await view(), { v, k, width, height } = seen, points = [];
+  w = +w || v.clientWidth; h = +h || v.clientHeight;
+  for (let j = 0; j < 10; j++) for (let i = 0; i < 16; i++) points.push([+x + (i + .5) * w / 16, +y + (j + .5) * h / 10]);
+  const got = (await look(seen, points.map(p => [...p, 1, 1]), { points: toPicture(points, k), width, height })).px, key = [ms, x, y, w, h].join(), now = Date.now();
+  let s = stills.get(key);
+  if (!s || now - s.at > 2000 || got.some((c, i) => differs(c, s.px[i], 24))) s = { px: got, since: now };
+  s.at = now; stills.set(key, s);
+  return now - s.since >= ms;
+}
+const num = s => { // "93.5M", "1,234", "7,49 M" -> number (NaN when there is none)
+  const m = String(s).replace(/\s/g, '').replace(/,(?=\d{3}(?!\d))/g, '').replace(/,/g, '.').match(/-?\d+(?:\.\d+)?([KMBT])?/i);
+  return m ? parseFloat(m[0]) * ({ K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[m[1]?.toUpperCase()] || 1) : NaN;
+};
+
+// ---------- triggers: `on NAME EXPR :: cmds` runs cmds by itself whenever EXPR turns true ----------
+const TR = new Map(); let ticking = false, busy = 0, acting = null; // busy: scripts at work (not sleeping in waitfor); acting: a trigger's action in progress
+// a trigger acts only between scripts and during their `waitfor`; scripts do not block each other. busy rises before `acting` is looked at, so no new action slips in between
+const enter = async () => { busy++; while (acting) await acting; return () => busy--; };
+const nap = async (ctx, ms) => { const h = ctx.hold; h?.free(); await sleep(ms); if (h) h.free = await enter(); };
+const showTrigger = t => `on ${t.name} pri=${t.pri} fired=${t.n}${t.tab === cur?.id ? '' : ' (waits for its tab)'}${t.err ? ' !' + t.err : ''} :: ${t.cond} :: ${t.body}`;
+function watch(r) {
+  const m = r.match(/^(\S+)((?:\s+(?:pri|every|cooldown)=\d+)*)\s+([^]+?)\s*::\s*([^]+)$/);
+  if (!m) throw new Error('on NAME [pri=0] [every=200] [cooldown=1000] EXPR :: cmd; cmd');
+  const o = Object.fromEntries([...m[2].matchAll(/(\w+)=(\d+)/g)].map(x => [x[1], +x[2]]));
+  TR.set(m[1], { name: m[1], cond: m[3], body: m[4], pri: o.pri ?? 0, every: o.every ?? 200, cooldown: o.cooldown ?? 1000, tab: cur.id, n: 0, next: 0, err: '' });
+  tick();
+  return 'on ' + m[1];
+}
+async function tick() {
+  if (ticking) return;
+  ticking = true;
+  while (TR.size && !halted) {
+    let ran = false;
+    for (const t of [...TR.values()].sort((a, b) => b.pri - a.pri)) {
+      if (busy || t.tab !== cur?.id || Date.now() < t.next) continue; // only ever on the tab it was made on
+      let done; acting = new Promise(r => done = r); const start = Date.now();
+      try {
+        t.next = start + t.every;
+        if (halted || TR.get(t.name) !== t || t.tab !== cur?.id || !(await expr(t.cond, {}))) continue;
+        const r = await play(t.body, { bg: true });
+        t.n++; t.err = ''; t.next = Date.now() + t.cooldown; ran = true;
+        log.push({ t: start, src: 'on ' + t.name, cmd: t.body, out: r.text.slice(0, 200), ms: Date.now() - start, ok: true });
+        if (log.length > 500) log.shift();
+      } catch (e) { t.err = e.message.slice(0, 150); t.next = Date.now() + 2000; }
+      finally { acting = null; done(); }
+      if (ran) break; // after an action start again from the highest priority
+    }
+    if (!ran) await sleep(50);
+  }
+  ticking = false;
+}
+
+// ---------- commands ----------
+const url = u => /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : (/^(localhost|127\.)/.test(u) ? 'http://' : 'https://') + u;
+const expr = (code, ctx) => new AsyncFn('js', 'px', 'S', 'n', 'read', 'near', 'still', 'num', 'fired', 'return (' + code + ')')(ev, px, S, ctx?.loop?.n ?? 0, readText, near, still, num, name => TR.get(name)?.n ?? 0);
+const S = {}, L = new Map(), log = [], DATA = []; let last = '';
+const sid = id => /^\d+$/.test(id) ? id : id.slice(0, 4); // extension tab ids are numeric and share prefixes: show them whole
+const find = (p, id) => { // numeric tab ids must match whole; a hex id may be shortened as long as it names one tab
+  id = String(id).toLowerCase();
+  const exact = p.find(t => t.targetId.toLowerCase() === id);
+  if (exact) return exact;
+  const m = p.filter(t => !/^\d+$/.test(t.targetId) && t.targetId.toLowerCase().startsWith(id));
+  if (m.length > 1) throw new Error('several tabs start with ' + id);
+  return m[0];
+};
+
+// loop = saved script that repeats; def = same, saved but not started (a premade tool: `run NAME`).
+function define(r, go) {
+  const m = r.match(/^(\S+)((?:\s+\w+=\S+)*)\s*(?::\s*([^]*))?$/);
+  if (!m) throw new Error('loop|def NAME [every=ms] [max=N] : cmd; cmd');
+  const o = Object.fromEntries([...m[2].matchAll(/(\w+)=(\S+)/g)].map(x => [x[1], +x[2]])), body = m[3] || last;
+  if (!body) throw new Error('empty: give ": cmds" or run a script first');
+  if (L.get(m[1])) L.get(m[1]).on = false;
+  const l = { name: m[1], body, every: o.every ?? 50, max: o.max ?? 0, n: 0, on: false, err: '', last: '' };
+  L.set(l.name, l); saveLoops(); if (go) spin(l);
+  return go ? `loop ${l.name} on` : `def ${l.name} saved`;
+}
+
+const C = {
+  tabs: async () => (await pages()).map(t => `${sid(t.targetId)}${t.targetId === cur?.id ? '*' : ' '} ${t.title.slice(0, 40)} ${t.url.slice(0, 90)}`).join('\n'),
+  tab: async a => { const t = find(await pages(), a[0]); if (!t) throw new Error('no such tab'); await attach(t.targetId); },
+  new: async (a, rawArg) => { const { targetId } = await bsend('Target.createTarget', { url: 'about:blank' }); await attach(targetId); return sid(targetId) + ' ' + (rawArg ? await C.go(a, rawArg) : ''); },
+  close: async a => { const p = await pages(), t = a[0] ? find(p, a[0]) : p.find(t => t.targetId === cur?.id); if (!t) throw new Error('no such tab'); await bsend('Target.closeTarget', { targetId: t.targetId }); sess.delete(t.targetId); if (cur?.id === t.targetId) cur = null; },
+  go: async (a, r) => {
+    await ready(); const w = once('Page.loadEventFired', 10000), nav = await send('Page.navigate', { url: url(r) });
+    if (nav.errorText) throw new Error(nav.errorText);
+    if (nav.loaderId) await w; // a #hash or history change stays in the same document: no load event follows
+    return ev('document.title');
+  },
+  js: (a, r) => ev(r),
+  px: a => bare(() => px(...a)),
+  cursor: async ([a, v]) => { // on|off, or a look setting: size N | label full|short|off | border on|off | theme auto|white|black
+    const set = { size: () => +v > 0 ? Math.min(3, +v) : 1, label: () => ['short', 'off'].includes(v) ? v : 'full', border: () => v !== 'off', theme: () => ['white', 'black'].includes(v) ? v : 'auto' }[a];
+    if (set) {
+      CFG[a] = set(); fs.writeFileSync(SET, JSON.stringify(CFG));
+      await uninject(); if (CURSOR && cur) await inject(cur.sid); // the new-document script carries the settings: register it again
+      if (a === 'theme') sample(pos[0] || 40, pos[1] || 40, true);
+      return JSON.stringify(CFG);
+    }
+    const on = a !== 'off';
+    if (!on) { await ov({ s: 'off' }); await uninject(); }
+    CURSOR = on; if (on && cur) { if (!injId.has(cur.sid)) await inject(cur.sid); await ov({ k: 'cursor', c: 'idle', s: '', x: pos[0], y: pos[1] }); }
+    return 'cursor ' + (on ? 'on' : 'off');
+  },
+  shot: async a => { const r = await shot(a[0], a[1], a[2], a[3], a[4]); return { imgs: [r.img], text: `shot ${r.vp} img ${r.size}` }; }, // css = img * vp/img (DPR-proof)
+  stream: async a => { LIVE = a[0] !== 'off'; if (!LIVE) await liveOff(); return 'stream ' + (LIVE ? 'on' : 'off'); }, // the live frame behind shot, near, still and read (on by default)
+  read: a => readText(...a),
+  on: async (a, r) => { if (!r) return [...TR.values()].map(showTrigger).join('\n') || 'none'; await ready(); return watch(r); },
+  off: a => { a[0] ? TR.delete(a[0]) : TR.clear(); return 'off'; },
+  waitfor: async (a, r, ctx) => { // waitfor [MS] EXPR: sleeps until EXPR is truthy instead of guessing a `wait` (default limit 10 s, any length is fine)
+    const m = r.match(/^(\d+)\s+([^]*)$/), ms = m ? +m[1] : 10000, code = m ? m[2] : r, t = Date.now();
+    for (;;) {
+      halt();
+      const s = Date.now(), v = await expr(code, ctx);
+      if (v) return `${Date.now() - t}ms${v === true ? '' : ' ' + fmt(v).slice(0, 200)}`;
+      if (Date.now() - t > ms) throw new Error(`timed out after ${ms}ms`);
+      await nap(ctx, Math.max(40, Date.now() - s));
+    }
+  },
+  dialog: async ([a, ...t]) => {
+    if (!dlg) return 'no dialog';
+    if (a !== 'accept' && a !== 'dismiss') return `${dlg.type}: ${dlg.message}`;
+    try { await raw('Page.handleJavaScriptDialog', { accept: a === 'accept', promptText: t.join(' ') }, dlg.sid); } finally { dlg = null; }
+    return a;
+  },
+  log: ([n, ...v]) => { // data capture: `log coins {await js('...')}`; `log` alone = latest value of each name
+    if (!n) return Object.entries(Object.fromEntries(DATA.map(d => [d.n, d.v]))).map(e => e.join('=')).join(' ') || 'no data';
+    const d = { t: Date.now(), n, v: v.join(' ') }; DATA.push(d); if (DATA.length > 5000) DATA.shift();
+    fs.appendFileSync(CSV, (fs.existsSync(CSV) ? '' : 't,name,value\n') + [d.t, n, d.v].map(x => /[",]/.test(x) ? `"${String(x).replace(/"/g, '""')}"` : x).join(',') + '\n');
+  },
+  dry: async a => { const l = L.get(a[0]); if (!l) throw new Error('no such script'); return (await play(l.body, { loop: l, dry: true })).text; }, // print what a script would do, send nothing
+  panic: async () => { // STOP: loops off, inputs released, overlay gone, debugger detached; nothing runs again until `resume`
+    halted = true; for (const l of L.values()) l.on = false; TR.clear();
+    await Promise.race([Promise.all([release(), ov({ s: 'off' })]), sleep(600)]);
+    if (ws && ws === ext) ext.send(JSON.stringify({ detach: 1 }));
+    else for (const sessionId of sess.values()) bsend('Target.detachFromTarget', { sessionId }).catch(() => {});
+    held.clear(); heldBtn.clear(); sess.clear(); injId.clear(); kids.clear(); focus.clear(); cur = dlg = null;
+    return 'STOPPED';
+  },
+  resume: () => { halted = false; return 'resumed'; },
+  launch: async a => {
+    if (OWN) return 'PARACHUTE_OWN=1: the browser starts by itself';
+    if (ext) return 'extension already connected';
+    if (!EDGE) throw new Error('Edge not found: set PARACHUTE_BROWSER');
+    if (edgeUp()) for (let i = 0; i < 175 && !ext; i++) await sleep(200); // an installed extension takes up to 30 s to find a fresh daemon
+    if (ext) return 'extension already connected';
+    if (edgeUp()) throw new Error('Edge is already running, so it would ignore the extension. Close every Edge window, turn off Edge Settings > System and performance > "Startup boost" and "Continue running background extensions and apps", then launch again. Or run "setup" to install the extension permanently.');
+    spawn(EDGE, [...EDGE_ARGS, ...(a[0] ? [url(a[0])] : [])], { detached: true, stdio: 'ignore' }).unref();
+    for (let i = 0; i < 100 && !ext; i++) await sleep(200);
+    if (!ext) throw new Error('Edge started but the extension did not connect within 20s: run "setup"');
+    return 'Edge started, extension connected';
+  },
+  setup: async () => { // the permanent install needs the user's own clicks: browsers do not let a program load an extension into a running profile
+    if (!EDGE) throw new Error('Edge not found: set PARACHUTE_BROWSER');
+    spawnSync('clip', [], { input: EXT_DIR });
+    // Edge ignores edge:// addresses given on the command line (it opens a blank window): only the connected extension can open that page
+    if (ext) await bsend('Target.createTarget', { url: 'edge://extensions/' });
+    else spawn(EDGE, [], { detached: true, stdio: 'ignore' }).unref();
+    return `${ext ? 'Edge opened on edge://extensions' : 'Edge opened: type edge://extensions in the address bar'}, folder path copied (${EXT_DIR}). Once: turn on "Developer mode", click "Load unpacked", paste the path, "Select Folder". It stays installed.`;
+  },
+  selftest: async () => {
+    const out = [], t = async (n, f) => { try { out.push(`ok    ${n}: ${await f()}`); } catch (e) { out.push(`FAIL  ${n}: ${e.message}`); } };
+    await t('browser connected', async () => { await ready(); return OWN ? 'own browser' : 'extension'; });
+    await t('page script runs', () => ev('1+1'));
+    await t('screenshot', async () => (await shot(.2)).size);
+    await t('tab visible', async () => { const v = await ev('document.visibilityState'); if (v !== 'visible') throw new Error(v + ': a hidden tab freezes games, keep it in front'); return v; });
+    return out.join('\n');
+  },
+  wait: a => { if (!(+a[0] >= 0)) throw new Error('wait MS'); return sleep(+a[0]); },
+  gap: (a, r, ctx) => { ctx.gap = +a[0]; }, // pause this long between the following commands of this script
+  key: async ([n, ms], r) => { const ks = n === '+' ? ['+'] : n.split('+'), ps = ks.map(kdown); await Promise.all(ps); await sleep(ms === undefined ? 30 : +ms); await Promise.all([...ks].reverse().map(kup)); },
+  down: async a => { await kdown(a[0]); },
+  up: async a => { await kup(a[0]); },
+  click: async ([x, y, b = 'left', n = 1]) => {
+    if (/^\d+$/.test(b)) [b, n] = ['left', b];
+    pos = [x, y]; const ps = [mev('mouseMoved', x, y)];
+    for (let i = 1; i <= +n; i++) { heldBtn.add(b); ps.push(mev('mousePressed', x, y, { button: b, clickCount: i })); heldBtn.delete(b); ps.push(mev('mouseReleased', x, y, { button: b, clickCount: i })); }
+    await Promise.all(ps);
+  },
+  move: async ([x, y]) => { pos = [x, y]; await mev('mouseMoved', x, y); },
+  mdown: async a => { await mdown(a[0]); },
+  mup: async a => { await mup(a[0]); },
+  drag: async ([x1, y1, x2, y2, steps = 8]) => { pos = [x1, y1]; await mev('mouseMoved', x1, y1); await mdown(); for (let i = 1; i <= +steps; i++) { pos = [+x1 + (x2 - x1) * i / steps, +y1 + (y2 - y1) * i / steps]; await mev('mouseMoved', ...pos); } await sleep(60); await mev('mouseMoved', ...pos); await mup(); }, // rest before letting go, or games read a flick
+  wheel: async ([dy, x = pos[0], y = pos[1]]) => { await mev('mouseWheel', x, y, { deltaX: 0, deltaY: +dy }); },
+  type: (a, r) => input('Input.insertText', { text: r }),
+  // flow control: usable in scripts and loop bodies
+  when: async (a, r, ctx) => { if (!(await expr(r, ctx))) throw SKIP; },
+  until: async (a, r, ctx) => { if (await expr(r, ctx)) { if (ctx.loop) ctx.loop.on = false; throw SKIP; } },
+  // loops
+  loop: (a, r) => define(r, true),
+  def: (a, r) => define(r, false),
+  loops: () => [...L.values()].map(l => `${l.name}${l.on ? '*' : ' '} n=${l.n} every=${l.every}${l.max ? ' max=' + l.max : ''}${l.err ? ' !' + l.err : ''}${l.last ? ' last=' + l.last : ''} :: ${l.body}`).concat([...TR.values()].map(showTrigger)).join('\n') || 'none',
+  start: a => { const l = L.get(a[0]); if (!l) throw new Error('no such loop'); spin(l); return 'on'; },
+  run: async (a, r, ctx) => { // run saved scripts/loops once each, in order; they inherit gap and the enclosing loop
+    if ((ctx.depth || 0) > 8) throw new Error('run nested too deep');
+    const o = { imgs: [], text: '' };
+    for (const n of a) {
+      const l = L.get(n); if (!l) throw new Error('no such script: ' + n);
+      const p = await play(l.body, { loop: ctx.loop || { n: 0 }, gap: ctx.gap, bg: ctx.bg, hold: ctx.hold, depth: (ctx.depth || 0) + 1 });
+      o.imgs.push(...p.imgs); o.text += (o.text && p.text ? '\n' : '') + p.text;
+    }
+    return o;
+  },
+  stop: async a => { for (const l of a[0] ? [L.get(a[0])] : L.values()) if (l) l.on = false; C.off(a); if (!a[0]) await release(); return 'stopped'; },
+  rm: a => { const l = L.get(a[0]); if (l) l.on = false; L.delete(a[0]); saveLoops(); },
+  quit: async () => { await ov({ s: 'off' }); if (OWN) try { await bsend('Browser.close'); } catch {} setTimeout(() => process.exit(), 100); return 'bye'; },
+};
+
+// script = commands split by newline or ';' (js/loop lines are taken whole). Any "{expr}" in args is replaced by its value.
+const split = s => s.split('\n').flatMap(l => /^\s*(js|loop|def|on)\s/.test(l) ? [l.trim()] : l.split(';').map(x => x.trim())).filter(Boolean);
+const interp = async (s, ctx) => { let r = s; for (const m of [...s.matchAll(/\{([^{}]*)\}/g)]) { const v = fmt(await expr(m[1], ctx)); r = r.replace(m[0], () => v); } return r; };
+const SEE = { key: 'key', down: 'key', up: 'key', type: 'key', shot: 'look', px: 'look', read: 'look', wait: 'wait', waitfor: 'wait' }; // overlay state a command sets by itself (mouse commands set theirs through mev)
+const PAGE = /^(js|px|shot|read|key|down|up|click|move|mdown|mup|drag|wheel|type|when|until|waitfor|close|on)$/; // commands that need a tab
+const CODE = /^(js|when|until|waitfor|loop|def|on)$/; // argument is code: never {…}-interpolated, never shown in the page
+async function play(script, ctx = {}) {
+  const out = [], imgs = [];
+  let first = true;
+  for (const line of split(script)) {
+    if (ctx.gap && !first) { ov({ k: 'gap', c: 'gap ' + ctx.gap, s: 'wait', t: ctx.gap }); await sleep(ctx.gap); }
+    first = false;
+    const [, name, rest] = line.match(/^(\S+)\s*([^]*)$/);
+    try {
+      if (!Object.hasOwn(C, name)) throw new Error('unknown command');
+      if (!/^(panic|resume)$/.test(name)) halt();
+      if (ctx.bg && !cur && PAGE.test(name)) throw new Error('the tab this loop ran on is gone'); // a background loop never opens one
+      const r0 = CODE.test(name) ? rest : await interp(rest, ctx);
+      if (ctx.dry) { out.push(`${name} ${r0}`.trim() + (/^(when|until)$/.test(name) ? ' => ' + fmt(await expr(rest, ctx)) : '')); continue; }
+      if (CURSOR) ov({ k: name, c: (ctx.loop ? `${ctx.loop.name} #${ctx.loop.n + 1} · ` : '') + (name === 'type' ? `type (${r0.length} chars)` : CODE.test(name) ? name : `${name} ${r0}`.trim()), s: SEE[name], t: name === 'wait' ? +r0 || 0 : undefined }); // code bodies and typed text stay out of the page
+      let r = await C[name](r0.split(/\s+/).filter(Boolean), r0, ctx);
+      if (!/^(shot|px|read|wait|waitfor|when|until|gap|log|tabs|loops|run|dry|on|off|stream)$/.test(name)) actedT = Date.now();
+      if (r?.imgs) { imgs.push(...r.imgs); r = r.text; }
+      if (r !== undefined && r !== '') out.push(fmt(r));
+    } catch (e) { if (e === SKIP) break; throw new Error(`${name}: ${e.message}`); }
+  }
+  return { text: out.join('\n'), imgs };
+}
+async function exec(script, src = 'agent') {
+  const t = Date.now(); let r;
+  const hold = /^\s*(panic|resume|stop|off|quit)\b/.test(script) ? null : { free: await enter() }; // STOP never waits for a trigger's action
+  try { r = await play(script, { hold }); } catch (e) { r = { text: '!' + e.message, imgs: [] }; if (/no tab with|not attached|no target with|session with given id|target closed|detached while/i.test(e.message)) { cur = null; sess.clear(); } }
+  finally { hold?.free(); }
+  if (!/^\s*(loop|loops|def|start|stop|rm|run|on|off|stream|read|dry|panic|resume|launch|setup|selftest|dialog|cursor|tabs|quit)\b/.test(script) && !r.text.startsWith('!')) last = script; // what `loop NAME` repeats
+  log.push({ t, src, cmd: script.slice(0, 2000), out: r.text.slice(0, 200), ms: Date.now() - t, ok: !r.text.startsWith('!') });
+  if (log.length > 500) log.shift();
+  return r;
+}
+
+// ---------- loops ----------
+async function spin(l) {
+  if (l.on) return;
+  l.on = true; l.n = 0; l.err = '';
+  const gen = l.gen = (l.gen || 0) + 1, live = () => l.on && l.gen === gen;
+  try {
+    while (live()) {
+      const t = Date.now(), r = await play(l.body, { loop: l, bg: true });
+      if (r.text) l.last = r.text.slice(0, 100);
+      if (++l.n >= l.max && l.max) break;
+      await sleep(Math.max(0, l.every - (Date.now() - t)));
+    }
+  } catch (e) { if (l.gen === gen) l.err = e.message; }
+  if (l.gen === gen) l.on = false;
+}
+const LF = path.join(DIR, 'loops.json');
+const saveLoops = () => fs.writeFileSync(LF, JSON.stringify([...L.values()].map(({ name, body, every, max }) => ({ name, body, every, max })), null, 1));
+if (fs.existsSync(LF)) for (const l of JSON.parse(fs.readFileSync(LF, 'utf8'))) L.set(l.name, { ...l, n: 0, on: false, err: '', last: '' });
+
+// ---------- extension bridge: ext/ connects to ws://127.0.0.1:UI/ext and relays CDP over chrome.debugger. Only an extension Origin is accepted, so web pages cannot connect. ----------
+function bridge(q, sock) {
+  if (OWN || q.url !== '/ext' || !/^chrome-extension:\/\//.test(q.headers.origin || '') || !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(q.headers.host || '')) return sock.destroy();
+  const acc = crypto.createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acc}\r\n\r\n`);
+  const me = { readyState: 1, send(s) {
+    const b = Buffer.from(s), n = b.length, h = Buffer.alloc(n < 126 ? 2 : n < 65536 ? 4 : 10);
+    h[0] = 0x81;
+    if (n < 126) h[1] = n; else if (n < 65536) { h[1] = 126; h.writeUInt16BE(n, 2); } else { h[1] = 127; h.writeBigUInt64BE(BigInt(n), 2); }
+    sock.write(Buffer.concat([h, b]));
+  } };
+  onClose(); ext = ws = me;
+  let buf = Buffer.alloc(0), parts = [];
+  sock.on('data', d => {
+    buf = Buffer.concat([buf, d]);
+    for (;;) {
+      if (buf.length < 2) return;
+      let n = buf[1] & 127, o = 2;
+      if (n === 126) { if (buf.length < 4) return; n = buf.readUInt16BE(2); o = 4; }
+      else if (n === 127) { if (buf.length < 10) return; n = Number(buf.readBigUInt64BE(2)); o = 10; }
+      if (buf.length < o + 4 + n) return;
+      const mask = buf.subarray(o, o + 4), p = Buffer.from(buf.subarray(o + 4, o + 4 + n)), op = buf[0] & 15, fin = buf[0] & 128;
+      buf = buf.subarray(o + 4 + n);
+      for (let i = 0; i < n; i++) p[i] ^= mask[i & 3];
+      if (op === 8) return sock.end();
+      if (op === 9) sock.write(Buffer.concat([Buffer.from([0x8a, n]), p]));
+      else if (op < 2) { parts.push(p); if (fin) { const s = Buffer.concat(parts).toString(); parts = []; try { onMsg(s); } catch {} } }
+    }
+  });
+  sock.on('error', () => {});
+  sock.on('close', () => { me.readyState = 3; if (ext === me) ext = null; if (ws === me) onClose(); });
+}
+
+// ---------- http: /do (agent + UI), / (UI), /state, /shot. Localhost only; /do needs a custom header so web pages cannot CSRF it. ----------
+let eu = { t: 0, v: false }; // cached "is Edge running" for the UI poll
+http.createServer(async (q, r) => {
+  try {
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(q.headers.host || '')) return r.writeHead(403).end(); // DNS-rebinding guard
+    const u = new URL(q.url, 'http://x'), json = o => r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(o));
+    if (q.method === 'POST' && u.pathname === '/do') {
+      if (!q.headers['x-parachute']) return r.writeHead(403).end();
+      let b = ''; for await (const c of q) b += c;
+      const { s = '', src } = JSON.parse(b);
+      return json(await exec(s, src));
+    }
+    const up = ws?.readyState === 1;
+    if (u.pathname === '/state') {
+      if (!up && Date.now() - eu.t > 4000) eu = { t: Date.now(), v: edgeUp() };
+      // raw, not ev: a poll must never re-attach the debugger the user just dismissed
+      const vis = up && cur && !dlg && !halted ? await Promise.race([raw('Runtime.evaluate', { expression: 'document.visibilityState', returnByValue: true }, cur.sid).then(r => r.result.value, () => null), sleep(1000).then(() => null)]) : null;
+      return json({ up, own: OWN, edge: up || eu.v, halted, vis, dialog: dlg && { type: dlg.type, message: dlg.message }, flags: EDGE_ARGS, cfg: CFG,
+        tabs: up ? (await pages()).map(t => ({ id: sid(t.targetId), cur: t.targetId === cur?.id, title: t.title, url: t.url })) : [], loops: [...L.values(), ...[...TR.values()].map(t => ({ name: t.name, on: true, n: t.n, every: t.every, body: `${t.cond} :: ${t.body}`, err: t.err, trigger: true }))], data: DATA.slice(-1000), log: log.slice(-100) });
+    }
+    if (u.pathname === '/log.json') return r.writeHead(200, { 'content-type': 'application/json', 'content-disposition': 'attachment; filename=parachute-log.json' }).end(JSON.stringify(log, null, 1));
+    if (u.pathname === '/data.csv') return r.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename=parachute-data.csv' }).end(fs.existsSync(CSV) ? fs.readFileSync(CSV) : 't,name,value\n');
+    if (u.pathname === '/logo.svg') return r.writeHead(200, { 'content-type': 'image/svg+xml' }).end(fs.readFileSync(path.join(DIR, 'brand/logo.svg')));
+    if (u.pathname === '/shot') {
+      if (!up || !cur) return r.writeHead(503).end();
+      const s = await shot(.6, 0, 0, undefined, undefined, true);
+      return r.writeHead(200, { 'content-type': s.img.startsWith('/9j/') ? 'image/jpeg' : 'image/png', 'x-vp': s.vp }).end(Buffer.from(s.img, 'base64'));
+    }
+    if (u.pathname === '/game') return r.writeHead(200, { 'content-type': 'text/html' }).end(fs.readFileSync(path.join(DIR, 'test/game.html'))); // practice target
+    if (u.pathname === '/') return r.writeHead(200, { 'content-type': 'text/html' }).end(fs.readFileSync(path.join(DIR, 'ui.html')));
+    r.writeHead(404).end();
+  } catch (e) { r.writeHead(500).end(String(e.message)); }
+}).on('upgrade', bridge).listen(UI, '127.0.0.1', () => console.log(`parachute ui http://127.0.0.1:${UI}`));
+process.on('unhandledRejection', e => console.error(e));
