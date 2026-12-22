@@ -10,6 +10,6 @@
 - Verified 2026-12-22: all checks pass in `PARACHUTE_OWN` mode with a fresh profile, and did on the everyday Edge profile before the rename from Player. Surviving an Edge restart has not been seen; the Alt+Shift+X shortcut has not been tried.
 - Edge ignores `edge://` addresses given on the command line, so `setup` opens the extensions page through the connected extension; without it, type the address yourself.
 - Computer-control tools see browsers but cannot click them, so "Load unpacked" is always your two clicks.
-- `px` is one 1x1 screenshot per point (parallel, a few ms each); `key` vk codes for punctuation are approximate.
+- `px` is one 1x1 screenshot per point (parallel, a few ms each); punctuation keys are sent with no key code.
 - Security: the daemon listens on 127.0.0.1 only, checks the Host header (DNS rebinding) and requires an `x-parachute` header on `/do` (web pages cannot send it cross-origin). Anything that can run local commands can still drive the browser, as with any CDP setup.
 - `js`/`loop` lines take the rest of the line (put them last or use newlines); `;` inside `when`/`until`/`{}` is not supported.

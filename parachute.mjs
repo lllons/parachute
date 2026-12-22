@@ -183,9 +183,9 @@ const mods = () => [...held.values()].reduce((m, d) => m | (MOD[d.key] || 0), 0)
 const NAMED = { space: [' ', 'Space', 32, ' '], enter: ['Enter', 'Enter', 13, '\r'], esc: ['Escape', 'Escape', 27], tab: ['Tab', 'Tab', 9], backspace: ['Backspace', 'Backspace', 8],
   delete: ['Delete', 'Delete', 46], left: ['ArrowLeft', 'ArrowLeft', 37], up: ['ArrowUp', 'ArrowUp', 38], right: ['ArrowRight', 'ArrowRight', 39], down: ['ArrowDown', 'ArrowDown', 40],
   shift: ['Shift', 'ShiftLeft', 16], ctrl: ['Control', 'ControlLeft', 17], alt: ['Alt', 'AltLeft', 18] };
-function K(n) { // shortcut: vk codes for punctuation keys are approximate (letters, digits, arrows, F-keys, modifiers are exact)
+function K(n) { // shortcut: punctuation is sent with no vk code (its char code would be another key: ' = right arrow, . = delete)
   const l = n.toLowerCase(); let a = NAMED[l];
-  if (!a && n.length === 1) a = [n, /[a-z]/i.test(n) ? 'Key' + n.toUpperCase() : /\d/.test(n) ? 'Digit' + n : '', n.toUpperCase().charCodeAt(0), n];
+  if (!a && n.length === 1) a = [n, /[a-z]/i.test(n) ? 'Key' + n.toUpperCase() : /\d/.test(n) ? 'Digit' + n : '', /[a-z0-9]/i.test(n) ? n.toUpperCase().charCodeAt(0) : 0, n];
   if (!a && /^f\d\d?$/.test(l)) a = [l.toUpperCase(), l.toUpperCase(), 111 + +l.slice(1)];
   if (!a) throw new Error('unknown key ' + n);
   return { key: a[0], code: a[1], windowsVirtualKeyCode: a[2], text: a[3] };
@@ -485,7 +485,17 @@ const C = {
   mup: async a => { await mup(a[0]); },
   drag: async ([x1, y1, x2, y2, steps = 8]) => { pos = [x1, y1]; await mev('mouseMoved', x1, y1); await mdown(); for (let i = 1; i <= +steps; i++) { pos = [+x1 + (x2 - x1) * i / steps, +y1 + (y2 - y1) * i / steps]; await mev('mouseMoved', ...pos); } await sleep(60); await mev('mouseMoved', ...pos); await mup(); }, // rest before letting go, or games read a flick
   wheel: async ([dy, x = pos[0], y = pos[1]]) => { await mev('mouseWheel', x, y, { deltaX: 0, deltaY: +dy }); },
-  type: (a, r) => input('Input.insertText', { text: r }),
+  type: async (a, r) => { // real key presses, so games that listen for keydown see the text
+    const cs = [...r.replace(/\r\n?/g, '\n')];
+    for (let i = 0; i < cs.length; i += 50) { // in batches: thousands of queued calls would hit the CDP timeout
+      halt();
+      await Promise.all(cs.slice(i, i + 50).flatMap(c => {
+        if (c.length > 1) return input('Input.insertText', { text: c }); // emoji have no key
+        const d = K(c === ' ' ? 'space' : c === '\n' ? 'enter' : c === '\t' ? 'tab' : c);
+        return [kev(true, d), kev(false, d)];
+      }));
+    }
+  },
   // flow control: usable in scripts and loop bodies
   when: async (a, r, ctx) => { if (!(await expr(r, ctx))) throw SKIP; },
   until: async (a, r, ctx) => { if (await expr(r, ctx)) { if (ctx.loop) ctx.loop.on = false; throw SKIP; } },
