@@ -451,7 +451,7 @@ const KINDS = [ // [code, pattern in the message, what to do]; the first match w
   ['not-connected', /not running|not connected|browser closed|did not start/i, 'run "doctor"'],
   ['cross-origin-iframe', /cross-origin/i, 'js/waitfor see the top page only: use shot, px, read and click'],
   ['page-load', /net::ERR_/, 'the page did not load: check the address and the network'],
-  ['bad-command', /unknown command|unknown key|no such (script|loop)/, 'see the command list in the tool description'],
+  ['bad-command', /unknown command|unknown key|no such (script|loop|pack)|needs an argument/, 'see the command list in the tool description'],
   ['page-code', /Error\b/, 'the code threw in the page: try the expression alone with "js"'],
 ];
 function explain(msg, session) {
@@ -466,6 +466,7 @@ let failure = null; // the last script that failed, for `why`
 const url = u => /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : (/^(localhost|127\.)/.test(u) ? 'http://' : 'https://') + u;
 const expr = (code, ctx) => new AsyncFn('js', 'px', 'S', 'n', 'read', 'near', 'still', 'num', 'fired', 'return (' + code + ')')(ev, px, S, ctx?.loop?.n ?? 0, readText, near, still, num, name => TR.get(name)?.n ?? 0);
 const S = {}, L = new Map(), DATA = []; let last = '';
+const PACKS = path.join(DIR, 'packs');
 const sid = id => /^\d+$/.test(id) ? id : id.slice(0, 4); // extension tab ids are numeric and share prefixes: show them whole
 const find = (p, id) => { // numeric tab ids must match whole; a hex id may be shortened as long as it names one tab
   id = String(id).toLowerCase();
@@ -663,35 +664,45 @@ While the agent works, a "started debugging this browser" bar appears: that is e
     }
     return o;
   },
+  examples: () => fs.readFileSync(path.join(DIR, 'docs/examples.md'), 'utf8'),
+  packs: () => fs.readdirSync(PACKS).filter(f => f.endsWith('.txt')).map(f => `${f.slice(0, -4)}: ${fs.readFileSync(path.join(PACKS, f), 'utf8').split(/\r?\n/)[0].slice(2)}`).join('\n'),
+  use: (a, r, ctx) => { // run a ready-made script from packs/; `$ARG` in it becomes the argument (JSON, or else a string)
+    const [, name, arg] = r.match(/^([\w-]+)\s*([^]*)$/) || [], file = path.join(PACKS, `${name}.txt`);
+    if (!name || !fs.existsSync(file)) throw new Error('no such pack: ' + (name || r) + ' ("packs" lists them)');
+    const [about, ...lines] = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+    if (!arg && lines.some(l => l.includes('$ARG'))) throw new Error(name + ' needs an argument: ' + about.slice(2));
+    let value; try { value = JSON.stringify(JSON.parse(arg)); } catch { value = JSON.stringify(arg); }
+    return play(lines.join('\n').replaceAll('$ARG', () => value), { ...ctx, depth: (ctx.depth || 0) + 1 });
+  },
   stop: async a => { for (const l of a[0] ? [L.get(a[0])] : L.values()) if (l) l.on = false; C.off(a); if (!a[0]) await release(); return 'stopped'; },
   rm: a => { const l = L.get(a[0]); if (l) l.on = false; L.delete(a[0]); saveLoops(); },
   quit: async () => { await ovOff(); if (OWN) try { await bsend('Browser.close'); } catch {} setTimeout(() => process.exit(), 100); return 'bye'; },
 };
 
 // script = commands split by newline or ';' (js/loop lines are taken whole). Any "{expr}" in args is replaced by its value.
-const split = s => s.split('\n').flatMap(l => /^\s*(@\S+\s+)?((js|loop|def|on)\s|dry\s*:)/.test(l) ? [l.trim()] : l.split(';').map(x => x.trim())).filter(Boolean);
+const split = s => s.split('\n').flatMap(l => /^\s*(@\S+\s+)?((js|loop|def|on|use)\s|dry\s*:)/.test(l) ? [l.trim()] : l.split(';').map(x => x.trim())).filter(Boolean);
 const interp = async (s, ctx) => { let r = s; for (const m of [...s.matchAll(/\{([^{}]*)\}/g)]) { const v = fmt(await expr(m[1], ctx)); r = r.replace(m[0], () => v); } return r; };
 const SEE = { key: 'key', down: 'key', up: 'key', type: 'key', shot: 'look', px: 'look', read: 'look', wait: 'wait', waitfor: 'wait' }; // overlay state a command sets by itself (mouse commands set theirs through mev)
 const INPUT = /^(key|down|up|click|move|mdown|mup|drag|wheel|type)$/;
 const PAGE = /^(js|px|shot|read|key|down|up|click|move|mdown|mup|drag|wheel|type|when|until|waitfor|close|on)$/; // commands that need a tab
-const CODE = /^(js|when|until|waitfor|loop|def|on|dry)$/; // argument is code: never {…}-interpolated, never shown in the page
+const CODE = /^(js|when|until|waitfor|loop|def|on|dry|use)$/; // argument is code: never {…}-interpolated, never shown in the page
 const GONE = /no tab with|not attached|no target with|session with given id|target closed|detached while/i;
-// `@ID cmds` sections run on their tabs at the same time; commands before the first one run first
+// `@ID cmds` sections run on their tabs at the same time (`@new`: a fresh tab each); commands before the first one run first
 async function play(script, ctx = {}) {
   const lines = split(script), i = lines.findIndex(l => l.startsWith('@'));
   if (i < 0) return steps(lines, ctx);
   const head = await steps(lines.slice(0, i), ctx);
   if (head.skipped) return head;
-  const blocks = new Map(); let at;
+  const blocks = new Map(); let at, fresh = 0;
   for (const line of lines.slice(i)) {
     const m = line.match(/^@([^\s:]+):?\s*([^]*)$/), cmd = m ? m[2] : line;
-    if (m) at = m[1];
+    if (m) at = m[1] === 'new' ? `new${++fresh}` : m[1];
     if (!blocks.has(at)) blocks.set(at, []);
     if (cmd) blocks.get(at).push(cmd);
   }
   ctx.hold?.free(); // each block holds its own tab
   const done = await Promise.allSettled([...blocks].map(([id, cmds]) => als.run({ tab: null, pinned: true }, async () => {
-    const t = find(await pages(), id);
+    const t = /^new\d+$/.test(id) ? { targetId: await blank(), url: 'about:blank' } : find(await pages(), id);
     if (!t) throw new Error('no such tab');
     await attach(t.targetId);
     cur().url = t.url;
@@ -752,7 +763,7 @@ const exec = script => als.run({ tab: alive(main), main: true }, async () => {
   }
   finally { hold?.free(); }
   if (trace.verbose) r.text += `${r.text && '\n'}timeline:\n${timeline(trace)}`;
-  if (!/^\s*(loop|loops|def|start|stop|rm|run|on|off|stream|read|dry|why|panic|resume|reload|launch|setup|doctor|selftest|dialog|cursor|tabs|quit)\b/.test(script) && !r.text.startsWith('!')) last = script; // what `loop NAME` repeats
+  if (!/^\s*(loop|loops|def|start|stop|rm|run|on|off|stream|read|dry|why|panic|resume|reload|launch|setup|doctor|selftest|dialog|cursor|tabs|quit|packs|examples)\b/.test(script) && !r.text.startsWith('!')) last = script; // what `loop NAME` repeats
   if (notes.length) r.text = [r.text, ...notes.splice(0).map(n => 'note: ' + n)].filter(Boolean).join('\n');
   return r;
 });

@@ -10,7 +10,7 @@
 
 ![2048, 10 moves, both tools side by side](docs/media/2048.gif)
 
-Both pick each move from the board with the same rule. [Video](docs/media/2048.mp4).
+Played on [play2048.co](https://play2048.co/). Both pick each move from the board with the same rule. [Video](docs/media/2048.mp4).
 
 ### Aim trainer
 
@@ -56,12 +56,12 @@ Both beat chess.com's Zach (100) as Guest, with Stockfish 19 (0.5 s a move) choo
 
 ### Results
 
-Total time over the six games above: 77 s against 294 s, one run each.
+Total time over the six games above: 78 s against 297 s, one run each.
 
 | Game | Parachute | Claude in Chrome |
 |---|---|---|
 | Chess, to checkmate | **57 s** | 208 s |
-| 2048, 10 moves | **1.8 s** | 30.2 s |
+| 2048, 10 moves | **2.4 s** | 32.8 s |
 | Aim trainer, 10 targets | **0.2 s** | 30.0 s |
 | Cookie Clicker, 50 clicks | **2.0 s** | 6.9 s |
 | Reaction time, average of 5 | **11 ms** | 117 ms |
@@ -70,7 +70,33 @@ Total time over the six games above: 77 s against 294 s, one run each.
 <details>
 <summary>How these were measured</summary>
 
-Recorded 2026-12-23, one run each, same model, same Edge. Moves are real mouse and keyboard input; page scripts only read and wait. Clocks run from the first action to the goal, so they leave out the time the model takes to write its first command. Parachute ran each game as one script. Claude in Chrome needed a model turn per move in 2048 and Aim (the next move depends on the last), and one batched call for the other three. Frames come from the page itself; the clips play in real time (chess at 4x).
+Recorded 2026-12-23 (2048: 2026-12-24), one run each, same model, same Edge. Moves are real mouse and keyboard input; page scripts only read and wait. Clocks run from the first action to the goal, so they leave out the time the model takes to write its first command. Parachute ran each game as one script. Claude in Chrome needed a model turn per move in 2048 and Aim (the next move depends on the last), and one batched call for the other three. Frames come from the page itself; the clips play in real time (chess at 4x).
+
+</details>
+
+## Not only games
+
+| Task | Parachute | Claude in Chrome |
+|---|---|---|
+| Fill in an order form and send it | **3.3 s** | 10.3 s |
+| Read the opening lines of 6 Wikipedia pages | **2.9 s** | 17.9 s |
+
+### Fill in a form
+
+![The same order form filled in and sent by both tools, side by side](docs/media/form.gif)
+
+The same six made-up answers, typed and clicked for real, two calls each. [Video](docs/media/form.mp4).
+
+### Research across tabs
+
+![Six Wikipedia pages read at once by Parachute and one at a time by Claude in Chrome](docs/media/research.gif)
+
+One call each. Parachute opens the six pages in six tabs at once; Claude in Chrome's batched actions run one after another. [Video](docs/media/research.mp4).
+
+<details>
+<summary>How these two were measured</summary>
+
+Recorded 2026-12-24, one run each, same model, same Edge. Clocks run from the first action to the result, including the model's time between calls. The Wikipedia pages were loaded once beforehand. The test form's site (httpbin.org) echoes the sender's IP address; it is painted out of the frames.
 
 </details>
 
@@ -109,14 +135,35 @@ To set Parachute up, read [INSTALL.md](INSTALL.md): the steps, the clicks only t
 | `click 400 300`, then a call for `shot`, then a call to click again | `click 400 300; waitfor await js('!!document.querySelector(".done")'); click 500 300` |
 | calling `key space` over and over | `loop jump every=30 : key space` |
 | calling `shot` until something appears | `on buy await near(740,350,'#e4b53a') :: click 743 349` |
+| `wait 3000` and hope the page is ready | `waitfor await js('!!document.querySelector(".ready")')` |
+| `shot` to read a number | `js document.querySelector('.score').textContent` |
+| opening pages one call at a time | `@new` on its own line before each page's commands: they load side by side |
+| clicking and typing a form field by field, call by call | `use fill {"#name":"Ada","submit":"button"}` |
+| sending the same failing script again | `why`, then `dry : ...` to check the fix |
+
+More, with explanations: [docs/examples.md](docs/examples.md) (or the `examples` command).
 
 </details>
+
+## Packs
+
+Ready-made scripts, so agents (and you) don't write them again. `packs` lists them; `use NAME` runs one.
+
+| Pack | Does | Example |
+|---|---|---|
+| `fill` | sets form fields by CSS selector, then submits if asked | `use fill {"#email":"a@example.com","#agree":true,"submit":"button"}` |
+| `scrape` | text under CSS selectors, as JSON | `use scrape {"title":"h1","prices":".price"}` |
+| `watch` | logs, and clicks if asked, when part of a page changes | `use watch {"watch":".price","click":"#buy"}` |
+| `cookie` | Cookie Clicker: clicks, buys, takes golden cookies | `use cookie`, then `stop` |
+
+Add your own: a script file in [packs/](packs), its first line a `#` description; `$ARG` stands for the argument.
 
 ## Docs
 
 - [Install](INSTALL.md): setup, doctor, the debugging bar
 - [Setup details](docs/setup.md): install options, self-check
 - [Commands](docs/commands.md): scripts, waiting, triggers, loops
+- [Examples](docs/examples.md): good and bad scripts
 - [How it works](docs/how-it-works.md): agent cursor, speed, files
 - [Limits and security](docs/limits.md)
 - [Benchmark](docs/benchmark.md)

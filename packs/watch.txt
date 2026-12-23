@@ -1,0 +1,3 @@
+# Act when part of a page changes: logs the new text and clicks, if asked. `use watch {"watch":".price","click":"#buy"}`, `off watch` ends it, `log` shows the latest.
+js window.__w = { q: $ARG, now() { return [...document.querySelectorAll(this.q.watch)].map(e => e.innerText.trim()).join(' | ') }, at() { const r = document.querySelector(this.q.click).getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2) } }; __w.was = __w.now(); 'watching: ' + __w.was
+on watch every=200 cooldown=500 await js('!!window.__w && __w.now() !== __w.was') :: log changed {await js('__w.was = __w.now()')}; when await js('!!__w.q.click'); click {await js('__w.at()')}

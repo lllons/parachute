@@ -1,0 +1,6 @@
+# Cookie Clicker basic: clicks the cookie, buys what you can afford, takes golden cookies. `use cookie` (pick a language on the page first), `stop` ends it.
+js window.__ck = s => { const e = [...document.querySelectorAll(s)].pop(); if (!e) return ''; const r = e.getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2) }; void 0
+loop cookie every=20 : click {await js('__ck("#bigCookie")')}
+on golden every=200 await js('!!document.querySelector(".shimmer")') :: click {await js('__ck(".shimmer")')}
+on upgrade every=1000 await js('!!document.querySelector(".crate.upgrade.enabled")') :: click {await js('__ck(".crate.upgrade.enabled")')}
+on building every=1500 await js('!!document.querySelector(".product.unlocked.enabled")') :: click {await js('__ck(".product.unlocked.enabled")')}

@@ -1,0 +1,5 @@
+# Fill a form by CSS selector, then optionally submit. `use fill {"[name=q]":"text","#agree":true,"select#size":"Large","submit":"button[type=submit]"}`
+js window.__f = $ARG; Object.entries(__f).filter(([s]) => s !== 'submit').map(([s, v]) => { const e = document.querySelector(s); if (!e) throw new Error('no field ' + s); if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked !== !!v) e.click(); return s } const kind = e.tagName === 'SELECT' ? HTMLSelectElement : e.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement; const set = e.tagName === 'SELECT' ? [...e.options].find(o => o.value == v || o.text.trim() == v)?.value ?? v : v; Object.getOwnPropertyDescriptor(kind.prototype, 'value').set.call(e, set); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return s }).length + ' fields filled'
+when await js('!!__f.submit')
+js window.__at = () => { const b = document.querySelector(__f.submit); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2) }; void 0
+click {await js('__at()')}

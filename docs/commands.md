@@ -13,6 +13,8 @@ js game.score                runs in the page
 
 ## Good and bad scripts
 
+More in [examples.md](examples.md). Ready-made scripts: `packs`, `use NAME ARG` (see [packs/](../packs)).
+
 Every call costs a model turn; commands inside one call cost milliseconds.
 
 ```

@@ -1,0 +1,2 @@
+# Text under CSS selectors as JSON. `use scrape {"title":"h1","prices":".price"}` or `use scrape h2`
+js (q => { const get = s => { const a = [...document.querySelectorAll(s)].slice(0, 50).map(e => e.innerText.trim().slice(0, 500)); return a.length === 1 ? a[0] : a }; return JSON.stringify(typeof q === 'string' ? get(q) : Object.fromEntries(Object.entries(q).map(([k, s]) => [k, get(s)]))) })($ARG)
