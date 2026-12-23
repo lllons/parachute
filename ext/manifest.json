@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Parachute",
-  "version": "1.4",
+  "version": "1.5",
   "description": "Agents at the controls: lets the local Parachute daemon (127.0.0.1:7788) control tabs in this browser.",
   "permissions": ["debugger", "tabs", "alarms"],
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },

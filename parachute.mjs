@@ -36,7 +36,8 @@ const TO = +process.env.PARACHUTE_TIMEOUT || 8000; // no CDP call may hang longe
 const installed = (paths, re) => [re.test(process.env.PARACHUTE_BROWSER || '') && process.env.PARACHUTE_BROWSER, ...paths].find(p => p && fs.existsSync(p)), EXT_DIR = path.join(DIR, 'ext');
 const EDGE = installed(EDGE_PATHS, /msedge|Microsoft Edge/), CHROME = installed(CHROME_PATHS, /chrome(\.exe)?$/i);
 const APPS = { edge: { name: 'Edge', exe: EDGE, proc: MAC ? 'Microsoft Edge' : 'msedge.exe', page: 'edge://extensions' }, chrome: { name: 'Chrome', exe: CHROME, proc: MAC ? 'Google Chrome' : 'chrome.exe', page: 'chrome://extensions' } };
-const out1 = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).stdout || '';
+// the daemon has no console, so every console program it starts needs windowsHide or Windows opens a window for it
+const out1 = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true }).stdout || '';
 const running = app => MAC ? spawnSync('pgrep', ['-x', app.proc]).status === 0 : out1('tasklist', ['/NH']).toLowerCase().includes(app.proc);
 const browserUp = () => Object.values(APPS).some(running);
 // start the everyday browser (or bring it forward), with none of Parachute's flags
@@ -585,7 +586,7 @@ const C = {
   },
   setup: async ([want]) => { // the permanent install needs the user's own clicks: browsers do not let a program load an extension into a running profile
     const app = pickApp(want);
-    spawnSync(MAC ? 'pbcopy' : 'clip', [], { input: EXT_DIR });
+    spawnSync(MAC ? 'pbcopy' : 'clip', [], { input: EXT_DIR, windowsHide: true });
     // edge:// and chrome:// addresses given on the command line are ignored: only the connected extension can open that page
     const here = ext && APPS[extApp] === app;
     if (here) await bsend('Target.createTarget', { url: app.page + '/' });
@@ -597,12 +598,12 @@ const C = {
 It stays installed. Only a person can do these clicks.
 While the agent works, a "started debugging this browser" bar appears: that is expected.`;
   },
-  doctor: async () => { // every check, and for each one that fails the single thing to do
+  doctor: async ([now]) => { // every check, and for each one that fails the single thing to do; `doctor now` does not wait
     const out = [], check = (ok, name, fix) => out.push(ok ? `ok   ${name}` : `FIX  ${name}: ${fix}`);
     check(+process.versions.node.split('.')[0] >= 22, 'Node ' + process.versions.node, 'install Node 22 or newer from nodejs.org');
     check(BROWSERS.some(p => p && fs.existsSync(p)), 'Edge or Chrome installed', 'install one, or set PARACHUTE_BROWSER to its .exe');
     if (!OWN) {
-      if (!ext && browserUp()) for (let i = 0; i < 160 && !ext; i++) await sleep(200); // a sleeping extension takes up to 30 s to reconnect
+      if (!ext && !now && browserUp()) for (let i = 0; i < 160 && !ext; i++) await sleep(200); // a sleeping extension takes up to 30 s to reconnect
       check(!!ext, 'extension connected' + (ext ? ` (${APPS[extApp].name})` : ''), browserUp() ? `ask the user to run: node "${ME}" setup` : 'open Edge or Chrome');
     }
     const who = registered();

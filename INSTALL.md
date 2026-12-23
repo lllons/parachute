@@ -19,9 +19,12 @@ node mcp.mjs setup
 
 It does this:
 
-1. **Connects your agents.** Adds the `parachute` tool to every one it finds: Claude Code, Codex, Gemini CLI,
-   Cursor, VS Code, Claude Desktop and Freebuff. Claude Code, Codex, Gemini CLI and Freebuff are also told to use Parachute before other
-   browser tools. A file it changes is kept beside it as `*.parachute-bak`.
+1. **Connects your agents.** Adds the `parachute` tool to every one it finds on the computer: Claude Code, Claude
+   Desktop, Codex, Gemini CLI, Grok Build, Antigravity, Copilot CLI, Cursor, Windsurf, Devin, VS Code (also Insiders and VSCodium),
+   Cline, Roo Code, Kilo Code, OpenCode, Crush, Amp, Zed, Kiro, Amazon Q, Qwen Code, Factory Droid, Junie, Kimi CLI,
+   Auggie, Warp, Trae, LM Studio, OpenClaw, Freebuff, Goose, Hermes and Continue. Claude Code, Codex, Gemini CLI,
+   Antigravity and Freebuff are also told to use Parachute before other browser tools. A file it changes is kept beside
+   it as `*.parachute-bak`. Installed a new agent later? Run setup again.
 2. **Opens your browser.** You then make the clicks, which no program is allowed to make for you:
    go to `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, paste
    (the folder path is already copied; on macOS press **Cmd+Shift+G** in the folder window first) and **Select Folder**.

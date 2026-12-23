@@ -109,5 +109,6 @@ chrome.debugger.onDetach.addListener((s, reason) => { // the tab closed, or the 
 chrome.runtime.onStartup.addListener(connect); // after a browser restart: reconnect at once, not at the next alarm
 chrome.alarms.create('wake', { periodInMinutes: 0.5 }); // revives the service worker so it reconnects after the daemon restarts
 chrome.alarms.onAlarm.addListener(connect);
-setInterval(() => send({ ka: 1 }), 20000); // traffic keeps the service worker alive
+// traffic keeps the service worker alive; with no daemon an API call does, so the 2 s retry goes on and a new daemon is found at once
+setInterval(() => ws?.readyState === 1 ? send({ ka: 1 }) : chrome.runtime.getPlatformInfo(), 20000);
 connect();

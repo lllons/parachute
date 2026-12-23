@@ -55,14 +55,15 @@ async function setup(browser) {
   console.log(register().join('\n'));
   console.log('\nSTEP 2 of 3  Add the browser extension');
   const want = { chrome: '\\(Chrome\\)', edge: '\\(Edge\\)' }[browser] || '';
-  const connected = async () => new RegExp('^ok +extension connected.*' + want, 'm').test((await api('doctor')).text);
-  if (await connected()) console.log('Already installed and connected.');
+  const connected = async now => new RegExp('^ok +extension connected.*' + want, 'm').test((await api(now ? 'doctor now' : 'doctor')).text);
+  // installed before: give it time to reconnect. Never installed: show the clicks at once
+  if (await connected(!fs.existsSync(path.join(DIR, 'data', 'browser')))) console.log('Already installed and connected.');
   else {
     const r = await api(browser ? 'setup ' + browser : 'setup');
     if (r.text.startsWith('!')) { console.log(r.text.slice(1)); process.exit(1); }
     console.log(r.text + '\n\nWaiting for the extension (up to 5 minutes, Ctrl+C to stop)...');
     const end = Date.now() + 300000;
-    while (!await connected()) { if (Date.now() > end) { console.log('Not connected yet. Run setup again when the extension is loaded.'); process.exit(1); } await sleep(2000); }
+    while (!await connected(true)) { if (Date.now() > end) { console.log('Not connected yet. Run setup again when the extension is loaded.'); process.exit(1); } await sleep(500); }
     console.log('Connected.');
   }
   console.log('\nSTEP 3 of 3  Check');
