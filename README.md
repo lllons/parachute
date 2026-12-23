@@ -86,6 +86,21 @@ It connects Claude Code, walks you through adding the browser extension, and che
 
 While the agent works, the browser shows a **"started debugging this browser"** bar. That is expected ([why](INSTALL.md)).
 
+## For AI agents
+
+To set Parachute up, read [INSTALL.md](INSTALL.md): the steps, the clicks only the user can make, and how to verify. Then:
+
+- [ref.txt](ref.txt): every command (also the `do` tool's description)
+- [docs/setup.md](docs/setup.md): install options
+- [docs/limits.md](docs/limits.md): limits and security
+- `node mcp.mjs doctor`: what is wrong and how to fix it
+
+**Paste this into your agent to install it:**
+
+```text
+Install Parachute from https://github.com/lllons/parachute on this computer. Clone it with git into a folder I will keep, read INSTALL.md in it, and follow it: run "node mcp.mjs setup", tell me exactly which clicks to make for the browser extension, and do not click them yourself. Finish by running "node mcp.mjs doctor" and tell me the result.
+```
+
 ## Docs
 
 - [Install](INSTALL.md): setup, doctor, the debugging bar
@@ -95,3 +110,7 @@ While the agent works, the browser shows a **"started debugging this browser"** 
 - [Limits and security](docs/limits.md)
 - [Benchmark](docs/benchmark.md)
 - [Brand](brand/BRAND.md)
+
+## License
+
+[Apache 2.0](LICENSE)
