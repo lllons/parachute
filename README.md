@@ -76,6 +76,14 @@ Recorded 2026-12-23, one run each, same model, same Edge. Moves are real mouse a
 
 ## Install
 
+**Paste this into your agent to install it:**
+
+```text
+Install Parachute from https://github.com/lllons/parachute on this computer. Clone it with git into a folder I will keep, read INSTALL.md in it, and follow it: run "node mcp.mjs setup", tell me exactly which clicks to make for the browser extension, and do not click them yourself. Finish by running "node mcp.mjs doctor" and tell me the result.
+```
+
+Or do it yourself:
+
 **Windows 10/11 only.** Needs Node 22+ and Edge or Chrome. In this folder:
 
 ```powershell
@@ -86,7 +94,8 @@ It connects Claude Code, walks you through adding the browser extension, and che
 
 While the agent works, the browser shows a **"started debugging this browser"** bar. That is expected ([why](INSTALL.md)).
 
-## For AI agents
+<details>
+<summary>For AI agents</summary>
 
 To set Parachute up, read [INSTALL.md](INSTALL.md): the steps, the clicks only the user can make, and how to verify. Then:
 
@@ -95,11 +104,7 @@ To set Parachute up, read [INSTALL.md](INSTALL.md): the steps, the clicks only t
 - [docs/limits.md](docs/limits.md): limits and security
 - `node mcp.mjs doctor`: what is wrong and how to fix it
 
-**Paste this into your agent to install it:**
-
-```text
-Install Parachute from https://github.com/lllons/parachute on this computer. Clone it with git into a folder I will keep, read INSTALL.md in it, and follow it: run "node mcp.mjs setup", tell me exactly which clicks to make for the browser extension, and do not click them yourself. Finish by running "node mcp.mjs doctor" and tell me the result.
-```
+</details>
 
 ## Docs
 
