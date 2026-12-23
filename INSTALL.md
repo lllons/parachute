@@ -20,6 +20,8 @@ node mcp.mjs setup
 It does this:
 
 1. **Connects your agent.** Adds the `parachute` tool to Claude Code, using wherever you put this folder.
+   It also copies `parachute.md` into your `.claude` folder and adds `@parachute.md` to your `CLAUDE.md`, so
+   Claude Code reads it at every start and uses Parachute before Claude in Chrome. Remove that line to undo.
 2. **Opens the extensions page.** You then make three clicks, which no program is allowed to make for you:
    turn on **Developer mode**, click **Load unpacked**, paste (the folder path is already copied) and **Select Folder**.
 3. **Waits and checks.** It prints `Ready` when everything works.

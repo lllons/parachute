@@ -30,6 +30,13 @@ async function setup() {
   if (claude('mcp get parachute').status === 0) console.log('Claude Code already has a "parachute" tool (step 3 checks that it is this one).');
   else if (claude(`mcp add --scope user parachute -- node "${me}"`).status === 0) console.log('Added "parachute" to Claude Code.');
   else console.log(`Claude Code was not found. Add this MCP server to your agent:\n  { "command": "node", "args": ["${me}"] }`);
+  // a copy next to the user's CLAUDE.md: Claude Code reads it at every start, and moving this folder cannot break it
+  const home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), memory = path.join(home, 'CLAUDE.md');
+  const had = fs.existsSync(memory) ? fs.readFileSync(memory, 'utf8') : '';
+  fs.mkdirSync(home, { recursive: true });
+  fs.copyFileSync(path.join(DIR, 'parachute.md'), path.join(home, 'parachute.md'));
+  if (!/^@parachute\.md\s*$/m.test(had)) fs.appendFileSync(memory, (had && !had.endsWith('\n') ? '\n' : '') + '\n@parachute.md\n');
+  console.log(`Claude Code now prefers Parachute over Claude in Chrome (${path.join(home, 'parachute.md')}; to undo, remove "@parachute.md" from CLAUDE.md).`);
   console.log('\nSTEP 2 of 3  Add the browser extension');
   const connected = async () => /^ok +extension/m.test((await api('doctor')).text);
   if (await connected()) console.log('Already installed and connected.');
