@@ -68,7 +68,7 @@ new a.example; new b.example     # each prints its tab id
 
 Lines starting `@ID` open a section for that tab; the sections run at the same time, and commands before the first one run first. Each tab has its own pointer, held keys and cursor. A loop or trigger stays on the tab it was made on, so one per tab plays several games at once. Working on a tab does not bring it to the front (`tab ID` does).
 
-A tab you already have open: `tab viewing` (the one you are looking at) or `tab words` from its title or URL. It stays where it is. Tabs Parachute opens itself go in the **AGENTWORKING** tab group, red while it works and green when it stops.
+A tab you already have open: `tab viewing` (the one you are looking at) or `tab words` from its title or URL. It stays where it is. Tabs Parachute opens itself go in their own tab group: green **AGENTWORKING** while it works, grey **AGENTDONE** when it stops.
 
 ## Waiting, data, dialogs
 

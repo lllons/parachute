@@ -6,14 +6,15 @@ const attached = new Set();
 const cmd = (tabId, sessionId, method, p) => chrome.debugger.sendCommand(sessionId ? { tabId, sessionId } : { tabId }, method, p);
 let ws;
 const send = o => ws?.readyState === 1 && ws.send(JSON.stringify(o));
-// Tabs the agent opens sit in one group per window, red while the agent is at work and green once it has let go.
-// A tab of yours that it only attaches to is left where it is.
-const GROUP = 'AGENTWORKING', colour = () => attached.size ? 'red' : 'green';
-const paint = async () => { for (const g of await chrome.tabGroups.query({ title: GROUP })) await chrome.tabGroups.update(g.id, { color: colour() }).catch(() => {}); };
+// Tabs the agent opens sit in one group per window: green AGENTWORKING while the agent is at work, grey AGENTDONE once it
+// has let go. A tab of yours that it only attaches to is left where it is.
+const WORKING = { title: 'AGENTWORKING', color: 'green' }, DONE = { title: 'AGENTDONE', color: 'grey' };
+const groups = async q => (await chrome.tabGroups.query(q)).filter(g => g.title === WORKING.title || g.title === DONE.title);
+const paint = async () => { for (const g of await groups({})) await chrome.tabGroups.update(g.id, attached.size ? WORKING : DONE).catch(() => {}); };
 async function join(tabId) {
-  const { windowId } = await chrome.tabs.get(tabId), [g] = await chrome.tabGroups.query({ title: GROUP, windowId });
+  const { windowId } = await chrome.tabs.get(tabId), [g] = await groups({ windowId });
   const groupId = await chrome.tabs.group(g ? { groupId: g.id, tabIds: tabId } : { tabIds: tabId, createProperties: { windowId } });
-  if (!g) await chrome.tabGroups.update(groupId, { title: GROUP, color: 'red' });
+  await chrome.tabGroups.update(groupId, WORKING);
 }
 
 async function attach(tabId) {
@@ -70,9 +71,9 @@ async function picture(tabId, { rect, scale, points, width, height, after, strea
 }
 async function run(method, p, sid) {
   if (method === 'Target.getTargets') {
-    const front = await chrome.windows.getLastFocused().catch(() => null), ours = new Map((await chrome.tabGroups.query({ title: GROUP })).map(g => [g.id, g.color]));
+    const front = await chrome.windows.getLastFocused().catch(() => null), ours = new Map((await groups({})).map(g => [g.id, `${g.title} ${g.color}`]));
     return { targetInfos: (await chrome.tabs.query({})).map(t => ({ targetId: String(t.id), type: 'page', title: t.title || '', url: t.url || '', attached: attached.has(t.id),
-      viewing: t.active && t.windowId === front?.id, group: ours.has(t.groupId) ? `${GROUP} ${ours.get(t.groupId)}` : '' })) };
+      viewing: t.active && t.windowId === front?.id, group: ours.get(t.groupId) || '' })) };
   }
   if (method === 'Target.attachToTarget') { await attach(+p.targetId); return { sessionId: p.targetId }; }
   if (method === 'Target.createTarget') {
@@ -128,6 +129,7 @@ chrome.debugger.onDetach.addListener((s, reason) => { // the tab closed, or the 
 });
 chrome.runtime.onStartup.addListener(connect); // after a browser restart: reconnect at once, not at the next alarm
 chrome.runtime.onStartup.addListener(paint); // a restored group is not being worked on
+chrome.runtime.onInstalled.addListener(paint); // nor is one left over from before an update
 chrome.alarms.create('wake', { periodInMinutes: 0.5 }); // revives the service worker so it reconnects after the daemon restarts
 chrome.alarms.onAlarm.addListener(connect);
 // traffic keeps the service worker alive; with no daemon an API call does, so the 2 s retry goes on and a new daemon is found at once
