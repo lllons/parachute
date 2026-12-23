@@ -4,7 +4,9 @@
 
 **Agents at the controls.** Lets an AI agent control your browser and play games: one tool (`do`), short scripts, and loops that run without the model. Zero dependencies; needs Node 22+ and Edge or Chrome.
 
-## Side by side
+## 280% faster than Claude in Chrome
+
+Total time over the six games below: 77 s against 294 s, one run each.
 
 | Game | Parachute | Claude in Chrome |
 |---|---|---|
