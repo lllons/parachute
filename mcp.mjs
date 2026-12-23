@@ -9,6 +9,7 @@ import readline from 'node:readline';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { register } from './agents.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const BASE = `http://127.0.0.1:${process.env.PARACHUTE_UI || 7788}`;
@@ -49,24 +50,17 @@ async function update() {
   process.exit(spawnSync(process.execPath, [path.join(DIR, 'mcp.mjs'), 'setup'], { stdio: 'inherit' }).status ?? 1); // setup from the new code
 }
 
-async function setup() {
-  const me = path.join(DIR, 'mcp.mjs').replace(/\\/g, '/'), claude = c => spawnSync('claude ' + c, { shell: true, encoding: 'utf8', timeout: 30000 });
-  console.log('\nSTEP 1 of 3  Connect your agent');
-  if (claude('mcp get parachute').status === 0) console.log('Claude Code already has a "parachute" tool (step 3 checks that it is this one).');
-  else if (claude(`mcp add --scope user parachute -- node "${me}"`).status === 0) console.log('Added "parachute" to Claude Code.');
-  else console.log(`Claude Code was not found. Add this MCP server to your agent:\n  { "command": "node", "args": ["${me}"] }`);
-  // a copy next to the user's CLAUDE.md: Claude Code reads it at every start, and moving this folder cannot break it
-  const home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), memory = path.join(home, 'CLAUDE.md');
-  const had = fs.existsSync(memory) ? fs.readFileSync(memory, 'utf8') : '';
-  fs.mkdirSync(home, { recursive: true });
-  fs.copyFileSync(path.join(DIR, 'parachute.md'), path.join(home, 'parachute.md'));
-  if (!/^@parachute\.md\s*$/m.test(had)) fs.appendFileSync(memory, (had && !had.endsWith('\n') ? '\n' : '') + '\n@parachute.md\n');
-  console.log(`Claude Code now prefers Parachute over Claude in Chrome (${path.join(home, 'parachute.md')}; to undo, remove "@parachute.md" from CLAUDE.md).`);
+async function setup(browser) {
+  console.log('\nSTEP 1 of 3  Connect your agents');
+  console.log(register().join('\n'));
   console.log('\nSTEP 2 of 3  Add the browser extension');
-  const connected = async () => /^ok +extension/m.test((await api('doctor')).text);
+  const want = { chrome: '\\(Chrome\\)', edge: '\\(Edge\\)' }[browser] || '';
+  const connected = async () => new RegExp('^ok +extension connected.*' + want, 'm').test((await api('doctor')).text);
   if (await connected()) console.log('Already installed and connected.');
   else {
-    console.log((await api('setup')).text + '\n\nWaiting for the extension (up to 5 minutes, Ctrl+C to stop)...');
+    const r = await api(browser ? 'setup ' + browser : 'setup');
+    if (r.text.startsWith('!')) { console.log(r.text.slice(1)); process.exit(1); }
+    console.log(r.text + '\n\nWaiting for the extension (up to 5 minutes, Ctrl+C to stop)...');
     const end = Date.now() + 300000;
     while (!await connected()) { if (Date.now() > end) { console.log('Not connected yet. Run setup again when the extension is loaded.'); process.exit(1); } await sleep(2000); }
     console.log('Connected.');
@@ -76,8 +70,8 @@ async function setup() {
   console.log(r + (r.includes('FIX') ? '\n\nFix the lines marked FIX, then run setup again.' : '\n\nReady. Restart your agent and say: "use parachute to open <a game> and play it"'));
 }
 
-if (process.argv[2] === 'setup' && process.argv.length === 3) {
-  await setup();
+if (process.argv[2] === 'setup') {
+  await setup(process.argv[3]);
   process.exit();
 } else if (process.argv[2] === 'update' && process.argv.length === 3) {
   await update();

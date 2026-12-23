@@ -9,6 +9,7 @@ import readline from 'node:readline';
 import { spawn, spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
+import { MANUAL, ME, registered } from './agents.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const UI = +process.env.PARACHUTE_UI || 7788, DBG = +process.env.PARACHUTE_PORT || 9333;
@@ -28,8 +29,19 @@ const CFG = { size: 1, label: 'full', border: true, ...(fs.existsSync(SET) ? JSO
 const overlay = () => `window.__plc=${JSON.stringify(CFG)};window.__pl&&__pl({cfg:window.__plc});` + OVERLAY;
 fs.mkdirSync(path.join(DIR, 'data'), { recursive: true });
 const TO = +process.env.PARACHUTE_TIMEOUT || 8000; // no CDP call may hang longer than this (a "Leave site?" dialog or a frozen tab used to hang it forever)
-const edgeUp = () => /msedge\.exe/i.test(spawnSync('tasklist', ['/FI', 'IMAGENAME eq msedge.exe', '/NH'], { encoding: 'utf8' }).stdout || '');
-const EDGE = BROWSERS.find(p => p && /msedge/.test(p) && fs.existsSync(p)), EXT_DIR = path.join(DIR, 'ext');
+const running = exe => new RegExp(exe.replace('.', '\\.'), 'i').test(spawnSync('tasklist', ['/NH'], { encoding: 'utf8' }).stdout || '');
+const exeOf = re => BROWSERS.find(p => p && re.test(p) && fs.existsSync(p)), EXT_DIR = path.join(DIR, 'ext');
+const EDGE = exeOf(/msedge/), CHROME = exeOf(/chrome\.exe$/i);
+const APPS = { edge: { name: 'Edge', exe: EDGE, proc: 'msedge.exe', page: 'edge://extensions' }, chrome: { name: 'Chrome', exe: CHROME, proc: 'chrome.exe', page: 'chrome://extensions' } };
+const browserUp = () => running('msedge.exe') || running('chrome.exe');
+// `setup chrome|edge`, else the Windows default browser, else whichever is installed
+const pickApp = want => {
+  if (want && !APPS[want]) throw new Error('setup [chrome|edge]');
+  const def = /ChromeHTML/i.test(spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice', '/v', 'ProgId'], { encoding: 'utf8' }).stdout || '') ? 'chrome' : 'edge';
+  const app = APPS[want || (APPS[def].exe ? def : def === 'edge' ? 'chrome' : 'edge')];
+  if (!app.exe) throw new Error(app.name + ' not found: set PARACHUTE_BROWSER to its .exe');
+  return app;
+};
 // what `launch` starts Edge with: the bridge extension + flags that keep a covered window running (otherwise the game tab goes `hidden` and freezes)
 const EDGE_ARGS = ['--profile-directory=Default', '--load-extension=' + EXT_DIR, '--disable-features=DisableLoadExtensionCommandLineSwitch,CalculateNativeWinOcclusion',
   '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
@@ -40,7 +52,7 @@ const fmt = v => v === undefined ? '' : typeof v === 'string' ? v : JSON.stringi
 const SKIP = Symbol('skip');
 
 // ---------- CDP ----------
-let ws, ext = null, rdy, nid = 0, main = null, waiters = [], LIVE = true, halted = false; // main: the tab a script starts on; LIVE: looks may use the live frame; halted: the user pressed STOP
+let extApp = '', ws, ext = null, rdy, nid = 0, main = null, waiters = [], LIVE = true, halted = false; // main: the tab a script starts on; LIVE: looks may use the live frame; halted: the user pressed STOP
 const pend = new Map(), tabs = new Map(), dlgs = new Map(); // tabs: targetId -> attached tab; dlgs: sessionId -> open JS/beforeunload dialog
 // every script, `@ID` block, loop and trigger has its own current tab, so several tabs are worked on at once
 const als = new AsyncLocalStorage(); // { tab, main: may move `main`, pinned: never falls back to another tab }
@@ -85,9 +97,9 @@ function onClose() { for (const p of pend.values()) p.rej(new Error('browser clo
 async function connect() {
   if (ws?.readyState === 1) return;
   if (!OWN) { // wait for the extension (its service worker reconnects within ~30 s if it was asleep)
-    if (!ext && !edgeUp()) throw new Error(`Edge is not running: run "launch" (starts Edge with the Parachute extension and anti-freeze flags), or run "doctor"`);
+    if (!ext && !browserUp()) throw new Error(`Edge/Chrome is not running: open it (or run "launch" for Edge with anti-freeze flags); "doctor" says what is wrong`);
     for (let i = 0; i < 175 && !ext; i++) await sleep(200);
-    if (!ext) throw new Error(`Edge is running but the Parachute extension is not connected: run "setup" (one-time install) or close every Edge window and run "launch"; "doctor" says what is wrong`);
+    if (!ext) throw new Error(`the browser is running but the Parachute extension is not connected: run "setup" (one-time install); "doctor" says what is wrong`);
     ws = ext; return;
   }
   const ver = () => fetch(`http://127.0.0.1:${DBG}/json/version`).then(r => r.json()).catch(() => null);
@@ -478,22 +490,23 @@ const C = {
   launch: async a => {
     if (OWN) return 'PARACHUTE_OWN=1: the browser starts by itself';
     if (ext) return 'extension already connected';
-    if (!EDGE) throw new Error('Edge not found: set PARACHUTE_BROWSER');
-    if (edgeUp()) for (let i = 0; i < 175 && !ext; i++) await sleep(200); // an installed extension takes up to 30 s to find a fresh daemon
+    if (!EDGE) throw new Error('launch is Edge only (Chrome ignores extensions given on the command line): run "setup chrome"');
+    if (running('msedge.exe')) for (let i = 0; i < 175 && !ext; i++) await sleep(200); // an installed extension takes up to 30 s to find a fresh daemon
     if (ext) return 'extension already connected';
-    if (edgeUp()) throw new Error('Edge is already running, so it would ignore the extension. Close every Edge window, turn off Edge Settings > System and performance > "Startup boost" and "Continue running background extensions and apps", then launch again. Or run "setup" to install the extension permanently.');
+    if (running('msedge.exe')) throw new Error('Edge is already running, so it would ignore the extension. Close every Edge window, turn off Edge Settings > System and performance > "Startup boost" and "Continue running background extensions and apps", then launch again. Or run "setup" to install the extension permanently.');
     spawn(EDGE, [...EDGE_ARGS, ...(a[0] ? [url(a[0])] : [])], { detached: true, stdio: 'ignore' }).unref();
     for (let i = 0; i < 100 && !ext; i++) await sleep(200);
     if (!ext) throw new Error('Edge started but the extension did not connect within 20s: run "setup"');
     return 'Edge started, extension connected';
   },
-  setup: async () => { // the permanent install needs the user's own clicks: browsers do not let a program load an extension into a running profile
-    if (!EDGE) throw new Error('Edge not found: set PARACHUTE_BROWSER');
+  setup: async ([want]) => { // the permanent install needs the user's own clicks: browsers do not let a program load an extension into a running profile
+    const app = pickApp(want);
     spawnSync('clip', [], { input: EXT_DIR });
-    // Edge ignores edge:// addresses given on the command line (it opens a blank window): only the connected extension can open that page
-    if (ext) await bsend('Target.createTarget', { url: 'edge://extensions/' });
-    else spawn(EDGE, [], { detached: true, stdio: 'ignore' }).unref();
-    return `${ext ? 'Edge is open on the extensions page.' : 'Edge is open: type edge://extensions in the address bar.'}
+    // edge:// and chrome:// addresses given on the command line are ignored: only the connected extension can open that page
+    const here = ext && APPS[extApp] === app;
+    if (here) await bsend('Target.createTarget', { url: app.page + '/' });
+    else spawn(app.exe, [], { detached: true, stdio: 'ignore' }).unref();
+    return `${here ? 'The extensions page is open.' : `${app.name} is open: type ${app.page} in the address bar.`}
   a) Turn on "Developer mode".
   b) Click "Load unpacked".
   c) Paste (the folder path is on your clipboard: ${EXT_DIR}) and press "Select Folder".
@@ -501,15 +514,15 @@ It stays installed. Only a person can do these clicks.
 While the agent works, a "started debugging this browser" bar appears: that is expected.`;
   },
   doctor: async () => { // every check, and for each one that fails the single thing to do
-    const out = [], check = (ok, name, fix) => out.push(ok ? `ok   ${name}` : `FIX  ${name}: ${fix}`), me = path.join(DIR, 'mcp.mjs').replace(/\\/g, '/');
+    const out = [], check = (ok, name, fix) => out.push(ok ? `ok   ${name}` : `FIX  ${name}: ${fix}`);
     check(+process.versions.node.split('.')[0] >= 22, 'Node ' + process.versions.node, 'install Node 22 or newer from nodejs.org');
     check(BROWSERS.some(p => p && fs.existsSync(p)), 'Edge or Chrome installed', 'install one, or set PARACHUTE_BROWSER to its .exe');
     if (!OWN) {
-      if (!ext && edgeUp()) for (let i = 0; i < 160 && !ext; i++) await sleep(200); // a sleeping extension takes up to 30 s to reconnect
-      check(!!ext, 'extension connected', edgeUp() ? `ask the user to run: node "${me}" setup` : 'run "launch", or open Edge');
+      if (!ext && browserUp()) for (let i = 0; i < 160 && !ext; i++) await sleep(200); // a sleeping extension takes up to 30 s to reconnect
+      check(!!ext, 'extension connected' + (ext ? ` (${APPS[extApp].name})` : ''), browserUp() ? `ask the user to run: node "${ME}" setup` : 'open Edge or Chrome');
     }
-    const reg = spawnSync('claude mcp get parachute', { shell: true, encoding: 'utf8', timeout: 30000 });
-    check(reg.status === 0 && reg.stdout.replace(/\\/g, '/').toLowerCase().includes(me.toLowerCase()), 'registered in Claude Code', `claude mcp remove parachute, then: claude mcp add --scope user parachute -- node "${me}" (other agents: run "node ${me}" as an MCP stdio server)`);
+    const who = registered();
+    check(who.length, who.length ? 'registered in ' + who.join(', ') : 'registered with an agent', `run: node "${ME}" setup. ${MANUAL}`);
     return out.join('\n');
   },
   selftest: async () => {
@@ -678,6 +691,7 @@ function bridge(q, sock) {
     sock.write(Buffer.concat([h, b]));
   } };
   onClose(); ext = ws = me;
+  extApp = /Edg\//.test(q.headers['user-agent'] || '') ? 'edge' : 'chrome';
   let buf = Buffer.alloc(0), parts = [];
   sock.on('data', d => {
     buf = Buffer.concat([buf, d]);

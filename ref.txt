@@ -1,4 +1,4 @@
-Fast browser/game control of the user's Edge. s = script, commands split by newline or ';', stops at first error. Coords = viewport css px. Put every step you can into ONE call; with no tab picked a new blank tab is used (the user's tabs are never navigated).
+Fast browser/game control of the user's Edge or Chrome. s = script, commands split by newline or ';', stops at first error. Coords = viewport css px. Put every step you can into ONE call; with no tab picked a new blank tab is used (the user's tabs are never navigated).
 TABS  tabs | tab ID | new [url] | close [ID] | go URL
 MANY  `@ID cmds` on their own lines run on those tabs AT THE SAME TIME (commands before the first @ run first; `tabs`/`new` give ids). loop/on stay on the tab they were made on, so one per tab plays several at once.
 INPUT key K [holdms] (a 1 space enter esc tab left up right down shift ctrl alt f1, chord w+d) | down/up K | click X Y [right|middle] [n] | move X Y | mdown/mup [btn] | drag X1 Y1 X2 Y2 | wheel DY | type TEXT
@@ -8,5 +8,5 @@ COND  await near(x,y,'#rrggbb', x2,y2,'#..') | await still(ms[,x,y,w,h]) | num(a
 WHEN  on NAME [pri=0] [every=200] [cooldown=1000] EXPR :: cmds  (runs by itself between your calls and during waitfor, highest pri first, only on this tab) | on (list) | off [NAME]
 REUSE def NAME : cmds (': ...' omitted = last script) | run A B | loop NAME [every=50] [max=N] : cmds | loops | start/stop/rm NAME | dry NAME
 FLOW  when EXPR (else skip rest) | until EXPR (stop loop). EXPR = JS with js('page code'), px(x,y), S (shared), n and the COND helpers; use await. {EXPR} in any argument is replaced by its value. js/loop lines take the whole line.
-MISC  log NAME VALUE (record a number; 'log' shows latest) | dialog [accept|dismiss] | launch / setup / doctor / selftest (if not connected: doctor says what to fix) | resume (only after the user says so: STOP halts you) | cursor on|off
+MISC  log NAME VALUE (record a number; 'log' shows latest) | dialog [accept|dismiss] | launch / setup [chrome|edge] / doctor / selftest (if not connected: doctor says what to fix) | resume (only after the user says so: STOP halts you) | cursor on|off
 e.g.  click 400 300; waitfor 3000 await js('!!document.querySelector(".done")'); shot

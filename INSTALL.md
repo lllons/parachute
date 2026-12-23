@@ -7,7 +7,7 @@ Written so you can hand it to your agent: **"Read INSTALL.md and install Parachu
 - **Windows 10 or 11.** Parachute is built and tested only on Windows (`read` uses the OCR built into Windows).
 - [Node.js](https://nodejs.org) 22 or newer
 - Microsoft Edge or Google Chrome
-- Claude Code, or another agent that can use MCP tools
+- An agent that can use MCP tools or run commands: Claude Code, Codex, Gemini CLI, Cursor, VS Code, Claude Desktop or another
 
 ## Three steps
 
@@ -19,14 +19,21 @@ node mcp.mjs setup
 
 It does this:
 
-1. **Connects your agent.** Adds the `parachute` tool to Claude Code, using wherever you put this folder.
-   It also copies `parachute.md` into your `.claude` folder and adds `@parachute.md` to your `CLAUDE.md`, so
-   Claude Code reads it at every start and uses Parachute before Claude in Chrome. Remove that line to undo.
-2. **Opens the extensions page.** You then make three clicks, which no program is allowed to make for you:
-   turn on **Developer mode**, click **Load unpacked**, paste (the folder path is already copied) and **Select Folder**.
+1. **Connects your agents.** Adds the `parachute` tool to every one it finds: Claude Code, Codex, Gemini CLI,
+   Cursor, VS Code and Claude Desktop. Claude Code, Codex and Gemini CLI are also told to use Parachute before other
+   browser tools. A file it changes is kept beside it as `*.parachute-bak`.
+2. **Opens your browser.** You then make the clicks, which no program is allowed to make for you:
+   go to `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, paste
+   (the folder path is already copied) and **Select Folder**.
 3. **Waits and checks.** It prints `Ready` when everything works.
 
+It uses your default browser if that is Chrome, otherwise Edge. To choose: `node mcp.mjs setup chrome` or
+`node mcp.mjs setup edge`.
+
 Then restart your agent and say *"use parachute to open a game and play it"*.
+
+**Another agent?** Add an MCP stdio server: command `node`, argument the full path to `mcp.mjs`. An agent without
+MCP can run `node mcp.mjs "tabs"`; `ref.txt` lists the commands.
 
 ## The "debugging this browser" bar
 
@@ -55,6 +62,5 @@ Each line marked `FIX` says the one thing to do.
   and do not restart or close their browser without asking.
 - Verify with `node mcp.mjs doctor`: every line must start with `ok`.
 - Tell the user about the debugging bar before they see it.
-- Not Claude Code? Add an MCP stdio server: command `node`, argument the full path to `mcp.mjs`. The one tool
-  is `do`; its description is the full command reference.
+- The one tool is `do`; its description is the full command reference.
 - Do not move the folder after installing. If it moves, run setup again and reload the extension.
