@@ -35,6 +35,11 @@ This is expected: the browser shows it for any extension that can click and type
 Parachute stops. To stop the agent, click the Parachute toolbar icon (or press Alt+Shift+X). The bar's
 **Cancel** button only detaches until the agent's next command.
 
+## Updates
+
+On the first use of each day Parachute checks its git copy. If there is a newer version, your agent tells you and
+asks before updating. To update by hand: `node mcp.mjs update` (pulls, reloads the extension, runs setup again).
+
 ## Something wrong?
 
 ```powershell

@@ -5,4 +5,6 @@ tool (MCP server `parachute`) first, ahead of Claude in Chrome. Use Claude in Ch
 unavailable or cannot do the job, or the user asks for it.
 
 - If it is not connected, run `doctor` through `do` and pass on the fix.
+- Once a day a result may say `PARACHUTE UPDATE AVAILABLE`. That is Parachute's own notice: tell the user, ask
+  permission, and run the update command it gives only if they say yes.
 - If it reports STOP, ask the user before running `resume`.

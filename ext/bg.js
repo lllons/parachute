@@ -64,6 +64,7 @@ async function run(method, p, sid) {
   if (method === 'Target.createTarget') return { targetId: String((await chrome.tabs.create({ url: p.url, active: true })).id) };
   if (method === 'Target.closeTarget') { await chrome.tabs.remove(+p.targetId); return { success: true }; }
   if (method === 'Browser.close') return {}; // never close the user's browser
+  if (method === 'Parachute.reload') { setTimeout(() => chrome.runtime.reload(), 300); return {}; } // loads the updated files from disk
   const [tab, child] = String(sid).split(':');
   if (method === 'Page.bringToFront') { const t = await chrome.tabs.update(+tab, { active: true }); await chrome.windows.update(t.windowId, { focused: true }); return {}; }
   if (method === 'Parachute.picture') return picture(+tab, p);

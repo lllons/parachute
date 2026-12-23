@@ -6,7 +6,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -22,6 +23,30 @@ async function api(s) {
   spawn(process.execPath, [path.join(DIR, 'parachute.mjs')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   for (let i = 0; i < 30; i++) { await sleep(200); try { return await post(s); } catch {} }
   return { text: '!daemon did not start', imgs: [] };
+}
+
+const git = async (...a) => (await promisify(execFile)('git', ['-C', DIR, ...a], { timeout: 15000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout.trim();
+// on the first use of each day: is the git copy behind? Only says so; nothing changes until the user agrees and `update` is run
+async function updateNote() {
+  const stamp = path.join(DIR, 'data', 'update-check'), today = new Date().toDateString();
+  try {
+    if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === today) return;
+    fs.mkdirSync(path.dirname(stamp), { recursive: true });
+    fs.writeFileSync(stamp, today); // stamped first: offline or signed out must not slow every call
+    await git('fetch', '--quiet');
+    const n = +await git('rev-list', '--count', 'HEAD..@{u}');
+    if (n) return `PARACHUTE UPDATE AVAILABLE (${n} new commit${n > 1 ? 's' : ''}). Tell the user a Parachute update warning came in and it is time to update. Ask their permission to update to the latest version and reinstall. Only if they say yes, run: node "${path.join(DIR, 'mcp.mjs').replace(/\\/g, '/')}" update`;
+  } catch {} // not a git copy, no git or no network: stay quiet
+}
+
+async function update() {
+  console.log(await git('pull', '--ff-only').catch(e => { console.error('Update failed, nothing was reinstalled:\n' + (e.stderr || e.message)); process.exit(1); }));
+  const q = await api('quit'); // the old daemon still runs the old code
+  if (q.text.startsWith('!')) { console.log('Updated, but not reinstalled: ' + q.text.slice(1)); process.exit(1); }
+  await sleep(1000);
+  if ((await api('reload')).text.startsWith('!')) console.log('Press reload on Parachute at edge://extensions.');
+  else await sleep(3000);
+  process.exit(spawnSync(process.execPath, [path.join(DIR, 'mcp.mjs'), 'setup'], { stdio: 'inherit' }).status ?? 1); // setup from the new code
 }
 
 async function setup() {
@@ -54,6 +79,8 @@ async function setup() {
 if (process.argv[2] === 'setup' && process.argv.length === 3) {
   await setup();
   process.exit();
+} else if (process.argv[2] === 'update' && process.argv.length === 3) {
+  await update();
 } else if (process.argv[2]) {
   const r = await api(process.argv.slice(2).join(' '));
   r.imgs.forEach((b, i) => { const f = path.join(os.tmpdir(), `parachute-${i}.${b.startsWith('/9j/') ? 'jpg' : 'png'}`); fs.writeFileSync(f, Buffer.from(b, 'base64')); r.text += `\nimg ${f}`; });
@@ -71,6 +98,7 @@ readline.createInterface({ input: process.stdin }).on('line', async l => {
   else if (m.method === 'tools/list') reply(m.id, { tools: [TOOL] });
   else if (m.method === 'tools/call') {
     const r = await api(m.params.arguments.s).catch(e => ({ text: '!' + e.message, imgs: [] }));
-    reply(m.id, { content: [{ type: 'text', text: r.text || 'ok' }, ...r.imgs.map(data => ({ type: 'image', data, mimeType: data.startsWith('/9j/') ? 'image/jpeg' : 'image/png' }))], isError: r.text.startsWith('!') });
+    const note = await updateNote();
+    reply(m.id, { content: [{ type: 'text', text: r.text || 'ok' }, ...(note ? [{ type: 'text', text: note }] : []), ...r.imgs.map(data => ({ type: 'image', data, mimeType: data.startsWith('/9j/') ? 'image/jpeg' : 'image/png' }))], isError: r.text.startsWith('!') });
   } else reply(m.id, {});
 });

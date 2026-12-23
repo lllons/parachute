@@ -473,6 +473,7 @@ const C = {
     tabs.clear(); injId.clear(); kids.clear(); focus.clear(); dlgs.clear(); main = null;
     return 'STOPPED';
   },
+  reload: async () => { await connect(); if (ws !== ext) return 'no extension to reload'; await raw('Parachute.reload'); return 'extension reloading'; }, // after an update
   resume: () => { halted = false; return 'resumed'; },
   launch: async a => {
     if (OWN) return 'PARACHUTE_OWN=1: the browser starts by itself';
@@ -641,7 +642,7 @@ const exec = script => als.run({ tab: alive(main), main: true }, async () => {
   const hold = /^\s*(panic|resume|stop|off|quit)\b/.test(script) ? null : { tab: cur(), free: await enter(cur()) }; // STOP never waits for a trigger's action
   try { r = await play(script, { hold }); } catch (e) { r = { text: '!' + e.message, imgs: [] }; }
   finally { hold?.free(); }
-  if (!/^\s*(loop|loops|def|start|stop|rm|run|on|off|stream|read|dry|panic|resume|launch|setup|doctor|selftest|dialog|cursor|tabs|quit)\b/.test(script) && !r.text.startsWith('!')) last = script; // what `loop NAME` repeats
+  if (!/^\s*(loop|loops|def|start|stop|rm|run|on|off|stream|read|dry|panic|resume|reload|launch|setup|doctor|selftest|dialog|cursor|tabs|quit)\b/.test(script) && !r.text.startsWith('!')) last = script; // what `loop NAME` repeats
   return r;
 });
 
