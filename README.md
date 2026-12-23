@@ -94,14 +94,6 @@ It connects every agent it finds (Claude Code, Codex, Gemini CLI, Grok Build, VS
 
 While the agent works, the browser shows a **"started debugging this browser"** bar. That is expected ([why](INSTALL.md)).
 
-## Getting started for agents
-
-**Paste this for a first real task:**
-
-```text
-Use Parachute to open https://2048game.com, make 10 moves and tell me the score. Do it in as few calls as you can: read the board with js, press the keys in the same script, and use waitfor, loop or on instead of calling again to check. If a call fails, read its [code] line, run "why", fix the script and try again.
-```
-
 <details>
 <summary>For AI agents</summary>
 
