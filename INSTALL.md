@@ -7,7 +7,7 @@ Written so you can hand it to your agent: **"Read INSTALL.md and install Parachu
 - **Windows 10 or 11.** Parachute is built and tested only on Windows (`read` uses the OCR built into Windows).
 - [Node.js](https://nodejs.org) 22 or newer
 - Microsoft Edge or Google Chrome
-- An agent that can use MCP tools or run commands: Claude Code, Codex, Gemini CLI, Cursor, VS Code, Claude Desktop or another
+- An agent that can use MCP tools or run commands: Claude Code, Codex, Gemini CLI, Cursor, VS Code, Claude Desktop, Freebuff or another
 
 ## Three steps
 
@@ -20,7 +20,7 @@ node mcp.mjs setup
 It does this:
 
 1. **Connects your agents.** Adds the `parachute` tool to every one it finds: Claude Code, Codex, Gemini CLI,
-   Cursor, VS Code and Claude Desktop. Claude Code, Codex and Gemini CLI are also told to use Parachute before other
+   Cursor, VS Code, Claude Desktop and Freebuff. Claude Code, Codex, Gemini CLI and Freebuff are also told to use Parachute before other
    browser tools. A file it changes is kept beside it as `*.parachute-bak`.
 2. **Opens your browser.** You then make the clicks, which no program is allowed to make for you:
    go to `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, paste

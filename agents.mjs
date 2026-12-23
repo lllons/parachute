@@ -25,6 +25,8 @@ const rules = f => {
   write(f, old.test(had) ? had.replace(old, () => block) : (had ? had.replace(/\n*$/, '\n\n') : '') + block + '\n');
 };
 const stdio = { command: 'node', args: [ME] };
+// Freebuff reads only the first of these dot-files in the home folder, so write into the one it already reads
+const freebuffRules = () => path.join(home, ['.AGENTS.md', '.CLAUDE.md'].find(f => fs.existsSync(path.join(home, f))) || '.AGENTS.md');
 const jsonAgent = (name, dir, file, key = 'mcpServers', entry = stdio, extra) => ({ name, file, found: () => fs.existsSync(dir), add: () => { json(file, key, entry); extra?.(); } });
 
 const AGENTS = [
@@ -44,6 +46,8 @@ const AGENTS = [
   jsonAgent('Gemini CLI', path.join(home, '.gemini'), path.join(home, '.gemini', 'settings.json'), 'mcpServers', stdio, () => rules(path.join(home, '.gemini', 'GEMINI.md'))),
   jsonAgent('Cursor', path.join(home, '.cursor'), path.join(home, '.cursor', 'mcp.json')),
   jsonAgent('VS Code', path.join(appdata, 'Code', 'User'), path.join(appdata, 'Code', 'User', 'mcp.json'), 'servers', { type: 'stdio', ...stdio }),
+  { ...jsonAgent('Freebuff', '', path.join(home, '.agents', 'mcp.json'), 'mcpServers', stdio, () => rules(freebuffRules())),
+    found: () => [path.join(home, '.config', 'manicode'), path.join(appdata, 'Freebuff')].some(d => fs.existsSync(d)) },
   jsonAgent('Claude Desktop', path.join(appdata, 'Claude'), path.join(appdata, 'Claude', 'claude_desktop_config.json')),
 ];
 export const MANUAL = `Any other agent: add an MCP stdio server { "command": "node", "args": ["${ME}"] }. No MCP? It can run: node "${ME}" "tabs"`;

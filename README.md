@@ -90,7 +90,7 @@ Or do it yourself:
 node mcp.mjs setup
 ```
 
-It connects your agents (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Claude Desktop, or any MCP client), walks you through adding the extension to Edge or Chrome (`setup chrome` picks Chrome), and checks that it works. Or tell your agent: *"read INSTALL.md and install Parachute"*. Something wrong: `node mcp.mjs doctor`.
+It connects your agents (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Claude Desktop, Freebuff, or any MCP client), walks you through adding the extension to Edge or Chrome (`setup chrome` picks Chrome), and checks that it works. Or tell your agent: *"read INSTALL.md and install Parachute"*. Something wrong: `node mcp.mjs doctor`.
 
 While the agent works, the browser shows a **"started debugging this browser"** bar. That is expected ([why](INSTALL.md)).
 
