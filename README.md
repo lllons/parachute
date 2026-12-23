@@ -102,12 +102,6 @@ While the agent works, the browser shows a **"started debugging this browser"** 
 Use Parachute to open https://2048game.com, make 10 moves and tell me the score. Do it in as few calls as you can: read the board with js, press the keys in the same script, and use waitfor, loop or on instead of calling again to check. If a call fails, read its [code] line, run "why", fix the script and try again.
 ```
 
-| Slow: the model polls | Fast: one script does it |
-|---|---|
-| `click 400 300`, then a call for `shot`, then a call to click again | `click 400 300; waitfor await js('!!document.querySelector(".done")'); click 500 300` |
-| calling `key space` over and over | `loop jump every=30 : key space` |
-| calling `shot` until something appears | `on buy await near(740,350,'#e4b53a') :: click 743 349` |
-
 <details>
 <summary>For AI agents</summary>
 
@@ -117,6 +111,12 @@ To set Parachute up, read [INSTALL.md](INSTALL.md): the steps, the clicks only t
 - [docs/setup.md](docs/setup.md): install options
 - [docs/limits.md](docs/limits.md): limits and security
 - `node mcp.mjs doctor`: what is wrong and how to fix it
+
+| Slow: the model polls | Fast: one script does it |
+|---|---|
+| `click 400 300`, then a call for `shot`, then a call to click again | `click 400 300; waitfor await js('!!document.querySelector(".done")'); click 500 300` |
+| calling `key space` over and over | `loop jump every=30 : key space` |
+| calling `shot` until something appears | `on buy await near(740,350,'#e4b53a') :: click 743 349` |
 
 </details>
 
