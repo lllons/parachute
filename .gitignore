@@ -2,3 +2,5 @@ profile*/
 data/
 loops.json
 store/*.zip
+test.mjs
+test/

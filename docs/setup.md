@@ -11,4 +11,3 @@ Without installing the extension: close every Edge window, then `launch.cmd` or 
 - `PARACHUTE_OWN=1` skips the extension and launches a separate Edge (or Chrome) with its own profile (`profile`); `PARACHUTE_BROWSER=<exe>` / `PARACHUTE_PROFILE=<dir>` override it.
 - **STOP** (the extension's toolbar icon, or Alt+Shift+X) stops loops, releases keys, removes the overlay, detaches the debugger and blocks every command until `resume`. There is no web UI: everything else is a command.
 - CLI (same tool): `node mcp.mjs "key space; shot"`.
-- Self-check: `node test.mjs` (63 checks, including input into a cross-origin iframe, dialogs, STOP and the bugs fixed so far; needs the extension connected, or `PARACHUTE_OWN=1`).
