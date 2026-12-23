@@ -6,24 +6,6 @@
 
 ## 280% faster than Claude in Chrome
 
-Total time over the six games below: 77 s against 294 s, one run each.
-
-| Game | Parachute | Claude in Chrome |
-|---|---|---|
-| Chess, to checkmate | **57 s** | 208 s |
-| 2048, 10 moves | **1.8 s** | 30.2 s |
-| Aim trainer, 10 targets | **0.2 s** | 30.0 s |
-| Cookie Clicker, 50 clicks | **2.0 s** | 6.9 s |
-| Reaction time, average of 5 | **11 ms** | 117 ms |
-| Wordle, 4 guesses | 0.2 s | 0.3 s (about a tie) |
-
-<details>
-<summary>How these were measured</summary>
-
-Recorded 2026-12-23, one run each, same model, same Edge. Moves are real mouse and keyboard input; page scripts only read and wait. Clocks run from the first action to the goal, so they leave out the time the model takes to write its first command. Parachute ran each game as one script. Claude in Chrome needed a model turn per move in 2048 and Aim (the next move depends on the last), and one batched call for the other three. Frames come from the page itself; the clips play in real time (chess at 4x).
-
-</details>
-
 ### 2048
 
 ![2048, 10 moves, both tools side by side](docs/media/2048.gif)
@@ -69,6 +51,26 @@ The GIF plays at 4x; the clocks show real seconds. [Real-time video](docs/media/
 <summary>About the chess run</summary>
 
 Both beat chess.com's Zach (100) as Guest, with Stockfish 19 (0.5 s a move) choosing the moves and real clicks making them. The difference is who does the loop: with Parachute one script played the whole game without the model, while with Claude in Chrome the model made each turn (ask the engine, then click and wait). One run each, and the two games differ. Recorded from the page itself on 2026-12-23. Engine help is for bots only: never use it against people.
+
+</details>
+
+### Results
+
+Total time over the six games above: 77 s against 294 s, one run each.
+
+| Game | Parachute | Claude in Chrome |
+|---|---|---|
+| Chess, to checkmate | **57 s** | 208 s |
+| 2048, 10 moves | **1.8 s** | 30.2 s |
+| Aim trainer, 10 targets | **0.2 s** | 30.0 s |
+| Cookie Clicker, 50 clicks | **2.0 s** | 6.9 s |
+| Reaction time, average of 5 | **11 ms** | 117 ms |
+| Wordle, 4 guesses | 0.2 s | 0.3 s (about a tie) |
+
+<details>
+<summary>How these were measured</summary>
+
+Recorded 2026-12-23, one run each, same model, same Edge. Moves are real mouse and keyboard input; page scripts only read and wait. Clocks run from the first action to the goal, so they leave out the time the model takes to write its first command. Parachute ran each game as one script. Claude in Chrome needed a model turn per move in 2048 and Aim (the next move depends on the last), and one batched call for the other three. Frames come from the page itself; the clips play in real time (chess at 4x).
 
 </details>
 
