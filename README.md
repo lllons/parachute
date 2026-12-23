@@ -105,7 +105,7 @@ Recorded 2026-12-24, one run each, same model, same Edge. Clocks run from the fi
 **Paste this into your agent to install it:**
 
 ```text
-Install Parachute from https://github.com/lllons/parachute on this computer. Clone it with git into a folder I will keep, read INSTALL.md in it, and follow it: run "node mcp.mjs setup", tell me exactly which clicks to make for the browser extension, and do not click them yourself. Finish by running "node mcp.mjs doctor" and tell me the result.
+Install Parachute from https://github.com/lllons/parachute on this computer. Clone it with git, read INSTALL.md in it, and follow it: run "node mcp.mjs setup", tell me exactly which clicks to make for the browser extension, and do not click them yourself. Finish by running "node mcp.mjs doctor" and tell me the result.
 ```
 
 Or do it yourself:
@@ -116,7 +116,7 @@ Or do it yourself:
 node mcp.mjs setup
 ```
 
-It connects every agent it finds (Claude Code, Codex, Gemini CLI, Grok Build, VS Code, Claude Desktop, Freebuff and [many more](INSTALL.md), or any MCP client), walks you through adding the extension to Edge or Chrome (`setup chrome` picks Chrome), and checks that it works. Or tell your agent: *"read INSTALL.md and install Parachute"*. Something wrong: `node mcp.mjs doctor`.
+It connects every agent it finds (Claude Code, Codex, Gemini CLI, Grok Build, VS Code, Claude Desktop, Freebuff and [many more](INSTALL.md), or any MCP client), walks you through adding the extension to Edge or Chrome (`setup chrome` picks Chrome), and checks that it works. It installs itself in your program files (`%LOCALAPPDATA%\Programs\Parachute`, on macOS `~/Applications/Parachute`), so the cloned folder can be deleted afterwards. Or tell your agent: *"read INSTALL.md and install Parachute"*. Something wrong: `node mcp.mjs doctor`.
 
 While the agent works, the browser shows a **"started debugging this browser"** bar. That is expected ([why](INSTALL.md)).
 

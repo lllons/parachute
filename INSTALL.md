@@ -17,7 +17,7 @@ Open a terminal in the Parachute folder and run:
 node mcp.mjs setup
 ```
 
-It does this:
+The first run copies Parachute into your program files (`%LOCALAPPDATA%\Programs\Parachute`, on macOS `~/Applications/Parachute`; no admin rights needed) and sets it up from there, so the folder you cloned can be deleted afterwards. It does this:
 
 1. **Connects your agents.** Adds the `parachute` tool to every one it finds on the computer: Claude Code, Claude
    Desktop, Codex, Gemini CLI, Grok Build, Antigravity, Copilot CLI, Cursor, Windsurf, Devin, VS Code (also Insiders and VSCodium),
@@ -75,4 +75,4 @@ Each line marked `FIX` says the one thing to do.
 - Verify with `node mcp.mjs doctor`: every line must start with `ok`.
 - Tell the user about the debugging bar before they see it.
 - The one tool is `do`; its description is the full command reference.
-- Do not move the folder after installing. If it moves, run setup again and reload the extension.
+- Setup installs into `%LOCALAPPDATA%\Programs\Parachute` (macOS `~/Applications/Parachute`). Agents and the extension use that folder: do not move it. `PARACHUTE_HOME` picks another place.

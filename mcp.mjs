@@ -50,7 +50,26 @@ async function update() {
   process.exit(spawnSync(process.execPath, [path.join(DIR, 'mcp.mjs'), 'setup'], { stdio: 'inherit' }).status ?? 1); // setup from the new code
 }
 
+// setup puts Parachute in one fixed place, the user's own program files, so the folder it was cloned into can go
+async function install(args) {
+  const home = process.env.PARACHUTE_HOME || (process.platform === 'darwin' ? path.join(os.homedir(), 'Applications', 'Parachute')
+    : path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'Parachute'));
+  const had = fs.existsSync(home);
+  if (had && !path.relative(fs.realpathSync(home), DIR)) return; // this is the installed copy
+  console.log('Installing Parachute in ' + home);
+  await post('quit').then(() => sleep(1000), () => {}); // a running daemon still serves the old folder
+  if (fs.existsSync(path.join(home, '.git'))) await git('-C', home, 'pull', '--ff-only').catch(e => console.log('Could not update the installed copy, so it stays as it is: ' + (e.stderr || e.message).trim()));
+  else { // never copied: browser profiles and local tests; kept when already there: what the installed copy saved
+    const skip = had ? /^(profile[^\\/]*|Player|test|test\.mjs|data|loops\.json)$/ : /^(profile[^\\/]*|Player|test|test\.mjs)$/;
+    fs.cpSync(DIR, home, { recursive: true, filter: f => !skip.test(path.relative(DIR, f)) });
+  }
+  const { status } = spawnSync(process.execPath, [path.join(home, 'mcp.mjs'), 'setup', ...args], { stdio: 'inherit' });
+  console.log(`\nParachute now lives in ${home}. If your browser loaded the extension from another folder, remove it there and "Load unpacked": ${path.join(home, 'ext')}`);
+  process.exit(status ?? 1);
+}
+
 async function setup(browser) {
+  await install(browser ? [browser] : []);
   console.log('\nSTEP 1 of 3  Connect your agents');
   console.log(register().join('\n'));
   console.log('\nSTEP 2 of 3  Add the browser extension');
