@@ -1,5 +1,8 @@
 # Limits and security
 
+- Windows only: built and tested there (`read` uses Windows OCR).
+- A "started debugging this browser" bar shows while a tab is attached; the browser requires it.
+- Tabs worked on at the same time are kept rendering with focus emulation; tested in `PARACHUTE_OWN` mode, not yet through the extension.
 - Browser only. Native-window input (SendInput) is not built.
 - Your browser's debug port is blocked on the default profile (Chrome/Edge 136+), hence the extension. A tab in the background may be throttled by the browser itself: keep the game tab in front.
 - Edge does not deliver debugger input sent to the page into cross-origin iframes, so Parachute sends it to the iframe's own session. A drag that leaves such an iframe loses its tail.

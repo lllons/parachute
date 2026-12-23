@@ -22,7 +22,17 @@ def reload : key r; wait 400     # save a premade script (no ': ...' = save the 
 gap 80; run aim reload aim; key e   # chain premade scripts and plain commands, in order
 ```
 
-`run A B C` runs saved scripts once each, in order; they inherit `gap`, can call other scripts (8 deep max), and any `shot` inside returns its image. Saved scripts and loops share one list (`loops`; the UI has run/start/stop/rm buttons). `start NAME` repeats a def as a loop.
+`run A B C` runs saved scripts once each, in order; they inherit `gap`, can call other scripts (8 deep max), and any `shot` inside returns its image. Saved scripts and loops share one list (`loops`). `start NAME` repeats a def as a loop.
+
+## Several tabs at once
+
+```
+new a.example; new b.example     # each prints its tab id
+@101 click 5 5; waitfor await js('window.done')
+@202 key space; shot
+```
+
+Lines starting `@ID` open a section for that tab; the sections run at the same time, and commands before the first one run first. Each tab has its own pointer, held keys and cursor. A loop or trigger stays on the tab it was made on, so one per tab plays several games at once. Working on a tab does not bring it to the front (`tab ID` does).
 
 ## Waiting, data, dialogs
 
@@ -46,7 +56,7 @@ on buy every=500 await near(740,350,'#e4b53a') :: click 743 349   # fires by its
 on | off buy | off
 ```
 
-Triggers act only between your scripts and during their `waitfor`, only on the tab they were made on, and STOP removes them. Each look uses the live frame the extension holds; a point under the agent cursor is captured afresh with the cursor hidden.
+Triggers act only between their tab's scripts and during their `waitfor`, only on the tab they were made on, and STOP removes them. Each look uses the live frame the extension holds; a point under the agent cursor is captured afresh with the cursor hidden.
 
 ## Loops (the point)
 

@@ -19,7 +19,6 @@ function unlive(tabId) { const f = live.get(tabId); if (!f) return; clearTimeout
 function keepLive(tabId) {
   let f = live.get(tabId);
   if (!f) {
-    for (const id of [...live.keys()]) unlive(id);
     live.set(tabId, f = {});
     cmd(tabId, undefined, 'Page.startScreencast', { format: 'jpeg', quality: 92 }).catch(() => live.delete(tabId));
   }

@@ -2,7 +2,7 @@
 // White by default, black on a light background (parachute.mjs samples the pixels beside the pointer and sends {th:'w'|'k'}).
 // pointer-events:none, DOM API only (no innerHTML / <style>), so strict CSP and Trusted Types pages work. Always visible: an AGENT tag marks it as the agent's, and the label reads "idle" between commands.
 (() => {
-  const V = 2;
+  const V = 3;
   if (window.top !== window || window.__pl?.v === V) return;
   window.__pl?.({ s: 'off' }); // an overlay from an older Parachute: replace it
   const CSS = `
@@ -12,20 +12,21 @@
 .__pl_n{position:absolute;top:0;left:50%;transform:translateX(-50%);font:700 10px/1 ui-monospace,Consolas,monospace;letter-spacing:.06em;white-space:nowrap;padding:3px 10px 4px;border-radius:0 0 8px 8px;background:var(--acc);color:var(--edge);opacity:.9}
 .__pl[data-b=off] .__pl_b,.__pl[data-b=off] .__pl_n{display:none}.__pl[data-l=off] .__pl_p{display:none}.__pl[data-l=short] .__pl_p b{display:none}.__pl[data-l=short] .__pl_p span{max-width:80px}
 .__pl_t{position:absolute;inset:0;width:100%;height:100%}.__pl_t line{stroke:var(--ink);stroke-width:3;stroke-dasharray:7 5;filter:drop-shadow(0 0 1px var(--edge))}
-.__pl_c,.__pl_p{position:absolute;left:0;top:0;transition:transform .12s ease-out}
+.__pl_c,.__pl_p{position:absolute;left:0;top:0;transition:transform var(--glide,.2s) cubic-bezier(.22,1,.36,1);will-change:transform}
+@media (prefers-reduced-motion:reduce){.__pl_c,.__pl_p{transition:none}}
 .__pl_c .a{position:absolute;left:0;top:0;width:15px;height:22px;filter:drop-shadow(0 1px 2px #0007)}.__pl_c .a path{fill:var(--ink);stroke:var(--edge);stroke-width:1.3}
-.__pl_c .r{position:absolute;left:-15px;top:-15px;width:30px;height:30px;box-sizing:border-box;border-radius:50%;border:2px solid var(--ink);box-shadow:0 0 0 1px var(--edge);opacity:.45;transition:transform .1s,opacity .1s}
+.__pl_c .r{position:absolute;left:-15px;top:-15px;width:30px;height:30px;box-sizing:border-box;border-radius:50%;border:2px solid var(--ink);box-shadow:0 0 0 1px var(--edge);opacity:.45;transition:transform .18s cubic-bezier(.34,1.56,.64,1),opacity .18s}
 .__pl_c .g{position:absolute;left:12px;top:14px;width:22px;height:22px;border-radius:50%;background:var(--plate);display:none;align-items:center;justify-content:center}
 .__pl_c .g svg{width:15px;height:15px}
 .__pl_c:not([data-s=""]) .g{display:flex}.__pl_c:not([data-s=""]) .r{opacity:1}
 .__pl_c[data-s=down] .r{transform:scale(.55)}.__pl_c[data-s=drag] .r{transform:scale(.8);border-style:dashed}
 .__pl_c[data-s=up] .r{transform:scale(1.3)}.__pl_c[data-s=key] .r{transform:scale(1.25)}.__pl_c[data-s=look] .r{transform:scale(1.6)}.__pl_c[data-s=wheel] .r{transform:scale(1.4)}
 .__pl_c[data-s=wait] .r{border-style:dotted;animation:__pl_spin 1s linear infinite}.__pl_c[data-s=wait] .g svg{animation:__pl_spin 2s linear infinite}
-.__pl_rip{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid var(--ink);box-shadow:0 0 0 1px var(--edge);animation:__pl_rip .5s ease-out forwards}
+.__pl_rip{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid var(--ink);box-shadow:0 0 0 1px var(--edge);animation:__pl_rip .6s cubic-bezier(.22,1,.36,1) var(--glide,0s) both}
 .__pl_p{display:flex;align-items:center;gap:6px;font:12px/1.4 ui-monospace,Consolas,monospace;color:var(--ink);background:var(--plate);padding:3px 10px 3px 6px;border-radius:12px;white-space:nowrap;max-width:440px;box-shadow:0 2px 8px #0005}
 .__pl_p svg{flex:none;width:16px;height:16px}.__pl_p span{overflow:hidden;text-overflow:ellipsis}
 .__pl_p b{flex:none;font:700 10px/1 ui-monospace,Consolas,monospace;letter-spacing:.08em;padding:3px 5px;border-radius:7px;background:var(--ink);color:var(--edge)}
-@keyframes __pl_spin{to{transform:rotate(360deg)}}@keyframes __pl_rip{from{transform:scale(.3);opacity:.95}to{transform:scale(1.9);opacity:0}}`;
+@keyframes __pl_spin{to{transform:rotate(360deg)}}@keyframes __pl_rip{from{transform:scale(.3);opacity:.95}to{transform:scale(2.1);opacity:0}}`;
   // 24x24 stroke icons, one per command / state
   const ICONS = {
     click: ['M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0', 'M12 3v3', 'M12 18v3', 'M3 12h3', 'M18 12h3', 'M6 6l2 2', 'M18 6l-2 2', 'M6 18l2-2', 'M18 18l-2-2'],
@@ -59,7 +60,7 @@
   const NS = 'http://www.w3.org/2000/svg', svgEl = (t, a = {}) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const icon = n => { const s = svgEl('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }); for (const d of ICONS[n] || ICONS.dots) s.append(svgEl('path', { d })); return s; };
   const el = (t, c, p) => { const e = document.createElement(t); e.className = c; p && p.append(e); return e; };
-  let root, cur, glyph, pill, pillIcon, txt, line, sheet, idleT, wt, theme = 'w', seq = 0, downT = 0, ox = 0, oy = 0, px = 0, py = 0, cfg = window.__plc || {};
+  let root, cur, glyph, pill, pillIcon, txt, line, sheet, idleT, wt, theme = 'w', seq = 0, downT = 0, ox = 0, oy = 0, px = 0, py = 0, movedT = 0, glide = 0, cfg = window.__plc || {};
   const place = () => { cur.style.transform = `translate(${px}px,${py}px) scale(${cfg.size || 1})`; };
   const look = () => { root.dataset.l = cfg.label || 'full'; root.dataset.b = cfg.border === false ? 'off' : 'on'; place(); };
   const build = () => {
@@ -89,6 +90,9 @@
     keep();
     if (o.c !== undefined) { clearInterval(wt); pillIcon.replaceChildren(icon(ICONS[o.k] ? o.k : FOR[o.k] || 'dots')); txt.textContent = o.c; }
     if (o.x !== undefined) {
+      // longer trips take longer, but never longer than the gap since the last move, so a fast run of clicks does not leave it trailing
+      const now = performance.now(), far = Math.hypot(o.x - px, o.y - py);
+      if (far) { glide = o.s === 'drag' ? 60 : Math.round(Math.max(90, Math.min(150 + far * .45, 520, (now - movedT) * 1.5))); movedT = now; root.style.setProperty('--glide', glide + 'ms'); }
       px = o.x; py = o.y; place();
       try { sessionStorage.__pl = o.x + ',' + o.y; } catch {} // so a reload puts it back where it was
       const w = pill.offsetWidth;
@@ -99,7 +103,7 @@
       case 'drag': set('drag'); line.setAttribute('x1', ox); line.setAttribute('y1', oy); line.setAttribute('x2', o.x); line.setAttribute('y2', o.y); line.style.visibility = 'visible'; break;
       case 'up': { // keep the pressed look long enough to see, ripple at once
         line.style.visibility = 'hidden'; set('up');
-        const r = el('i', '__pl_rip', root); r.style.left = o.x + 'px'; r.style.top = o.y + 'px'; setTimeout(() => r.remove(), 600);
+        const r = el('i', '__pl_rip', root); r.style.left = o.x + 'px'; r.style.top = o.y + 'px'; setTimeout(() => r.remove(), 700 + glide);
         back(Math.max(120, 180 - (Date.now() - downT))); break;
       }
       case 'move': if (cur.dataset.s !== 'drag' && cur.dataset.s !== 'down') set(''); break;

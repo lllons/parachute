@@ -1,5 +1,5 @@
 {
   "mcpServers": {
-    "parachute": { "command": "node", "args": ["C:/Coding/parachute/mcp.mjs"] }
+    "parachute": { "command": "node", "args": ["mcp.mjs"] }
   }
 }

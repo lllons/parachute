@@ -97,7 +97,7 @@ const [, vw, vh, iw, ih] = (await call('shot .5')).match(/shot (\d+)x(\d+) img (
 ok(Math.abs(iw - vw * k / 2) <= 2 && Math.abs(ih - vh * k / 2) <= 2, 'scale applies to width and height (' + [iw, ih] + ' for ' + [vw, vh] + ')');
 await call('close');
 // regressions
-const GAME = `127.0.0.1:${UIP}/game`, state = () => fetch(`http://127.0.0.1:${UIP}/state`).then(r => r.json());
+const GAME = `127.0.0.1:${UIP}/game`, state = async () => { const l = (await call('tabs')).split('\n'); return { n: l.length, cur: l.some(t => /^\S+\* /.test(t)) }; };
 const open = async () => (await call('new ' + GAME)).split(' ')[0];
 await call('cursor on');
 const tid = await open();
@@ -114,15 +114,15 @@ await call('loop c every=1 : wait 300; js window.c=(window.c||0)+1'); await slee
 const beats = +(await call('js window.c'));
 ok(beats <= 6, 'stop + start leaves one loop running (' + beats + ' beats in 1.5 s)');
 await call('rm c'); await call('rm z'); await call('close');
-let n = (await state()).tabs.length;
+let n = (await state()).n;
 await open(); await call('move 200 200; close'); await sleep(900);
 let now = await state();
-ok(now.tabs.length === n && !now.tabs.some(t => t.cur), 'closing a tab does not open another behind your back (' + n + ' -> ' + now.tabs.length + ')');
-const t2 = await open(); n = (await state()).tabs.length;
+ok(now.n === n && !now.cur, 'closing a tab does not open another behind your back (' + n + ' -> ' + now.n + ')');
+const t2 = await open(); n = (await state()).n;
 const running = call(`waitfor 3000 await js('false')`); await sleep(400); await call('panic');
-const stopped = await running; await sleep(600); now = await state();
-ok(stopped.startsWith('!waitfor: halted') && now.tabs.length === n && !now.tabs.some(t => t.cur), 'STOP during a running command stays stopped (' + stopped.slice(0, 30) + ')');
-await call('resume'); await call('tab ' + t2); await call('close');
+const stopped = await running; await sleep(600); await call('resume'); now = await state();
+ok(stopped.startsWith('!waitfor: halted') && now.n === n && !now.cur, 'STOP during a running command stays stopped (' + stopped.slice(0, 30) + ')');
+await call('tab ' + t2); await call('close');
 await open();
 const frame = (id, x) => `<iframe id=${id} src="http://localhost:${UIP}/game" style="position:absolute;left:${x}px;top:0;width:300px;height:300px"></iframe>`;
 await call(`js document.body.innerHTML='${frame('a', 0)}${frame('b', 320)}'; 1`); await sleep(1000);
@@ -179,5 +179,17 @@ await call('close'); await call('tab ' + own);
 await call('panic'); await call('resume');
 ok(await call('on') === 'none', 'STOP removes triggers');
 await call('tab ' + own); await call('close');
+// several tabs at once
+const one = await open(), two2 = await open();
+const t3 = Date.now(), both = await call(`@${one} wait 700; click {await js("T()")}; js game.score\n@${two2} wait 700; click {await js("T()")}; js game.score`);
+ok(Date.now() - t3 < 1300 && both === `@${one} 1\n@${two2} 1`, 'two tabs work at the same time (' + (Date.now() - t3) + ' ms, ' + both.replace('\n', ' | ') + ')');
+const behind = await call(`@${one} js document.visibilityState\nshot .2`);
+ok(behind.includes('visible') && /shot \d+x\d+/.test(behind), 'a tab behind another stays visible and can be seen (' + behind.replace('\n', ' | ') + ')');
+await call(`@${one} loop l1 every=20 : js window.n=(window.n||0)+1\n@${two2} loop l2 every=20 : js window.n=(window.n||0)+1`); await sleep(600);
+const counts = await call(`@${one} js window.n\n@${two2} js window.n`);
+ok(counts.split('\n').every(l => +l.split(' ')[1] > 3), 'loops run on their own tabs (' + counts.replace('\n', ' | ') + ')');
+await call('stop'); await call('rm l1'); await call('rm l2');
+ok((await call(`@${one} js 1\n@999999 js 1`)).includes('@999999 no such tab'), 'a missing tab is reported');
+await call('close ' + one); await call('close ' + two2);
 await call('quit');
 process.exit(bad ? 1 : 0);
