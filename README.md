@@ -118,7 +118,7 @@ node mcp.mjs setup
 
 It connects every agent it finds (Claude Code, Codex, Gemini CLI, Grok Build, VS Code, Claude Desktop, Freebuff and [many more](INSTALL.md), or any MCP client), walks you through adding the extension to Edge or Chrome (`setup chrome` picks Chrome), and checks that it works. It installs itself in your program files (`%LOCALAPPDATA%\Programs\Parachute`, on macOS `~/Applications/Parachute`), so the cloned folder can be deleted afterwards. Or tell your agent: *"read INSTALL.md and install Parachute"*. Something wrong: `node mcp.mjs doctor`.
 
-While the agent works, the browser shows a **"started debugging this browser"** bar. That is expected ([why](INSTALL.md)).
+While the agent works, the browser shows a **"started debugging this browser"** bar. That is expected ([why](INSTALL.md)). The bar and the green border go away 30 seconds after the agent stops; its next command brings them back. Tabs the agent opens sit in a tab group, **AGENTWORKING**: red while it works, green when it stops. It can also work on a tab you already have open (say "look at my tab"), which stays out of the group.
 
 <details>
 <summary>For AI agents</summary>

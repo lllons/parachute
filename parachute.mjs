@@ -70,9 +70,10 @@ const als = new AsyncLocalStorage(); // { tab, main: may move `main`, pinned: ne
 const newTab = id => ({ id, url: '', sid: '', pos: [0, 0], held: new Map(), heldBtn: new Set(), sampT: 0, sampP: [-99, -99], light: false, actedT: 0, capQ: Promise.resolve(), routed: Promise.resolve(), busy: 0, acting: null }); // busy: scripts at work here; acting: a trigger's action in progress
 const alive = t => t && tabs.get(t.id) === t ? t : null;
 const cur = () => alive(als.getStore() ? als.getStore().tab : main);
-const pick = t => { const c = als.getStore(); if (c) c.tab = t; if (!c || c.main) main = t; };
+const pick = t => { const c = als.getStore(); if (c) c.tab = t; if (!c || c.main) { main = t; parked = null; } };
 const drop = id => { const t = tabs.get(id); if (t) { clearTimeout(t.sampT); dlgs.delete(t.sid); tabs.delete(id); } };
 let lost = null; // the tab to go back to after the browser or extension restarts
+let parked = null; // the agent's tab while it is let go (see letGo)
 const notes = []; // things that happened between calls (a loop died, a tab closed): told to the agent once, with its next reply
 const note = s => { notes.push(s); if (notes.length > 10) notes.shift(); };
 // cross-origin iframes (where most web games live) do not get input sent to the page: each has its own session
@@ -118,7 +119,8 @@ function detached({ targetId, reason }) { // from the extension: a tab closed, o
 const HALTED = 'halted: the user pressed STOP. Ask them before going on, then run "resume"';
 const halt = () => { if (halted) throw new Error(HALTED); };
 function onClose() {
-  if (alive(main)) lost = { id: main.id, url: main.url };
+  const at = alive(main) || parked; parked = null;
+  if (at) lost = { id: at.id, url: at.url };
   else if (lost?.closed && Date.now() - lost.closed < 5000) delete lost.closed; // its tabs closed because the browser did
   for (const p of pend.values()) p.rej(new Error('browser closed')); pend.clear(); tabs.clear(); injId.clear(); kids.clear(); focus.clear(); dlgs.clear(); main = null;
 }
@@ -208,8 +210,10 @@ const blank = async () => (await bsend('Target.createTarget', { url: 'about:blan
 const init = () => als.run({ tab: null, main: true }, async () => {
   await connect();
   if (alive(main)) return;
-  const was = lost, p = await pages();
-  lost = null;
+  // let go earlier and since closed by the user: not to be opened again
+  const was = lost || (parked && { ...parked, closed: true }), p = await pages(), back = parked && p.find(t => t.targetId === parked.id), pos = parked?.pos;
+  lost = parked = null;
+  if (back) { await attach(back.targetId); cur().url = back.url; cur().pos = pos; return sleep(300); } // the debugging bar coming back resizes the page
   if (was && !was.closed && /^https?:/.test(was.url)) { // the browser or extension restarted: back to the page the agent was on
     const same = p.filter(t => t.url === was.url), t = same.find(t => t.targetId === was.id) || (same.length === 1 && same[0]);
     if (t) { await attach(t.targetId, true); cur().url = was.url; }
@@ -477,6 +481,13 @@ const find = (p, id) => { // numeric tab ids must match whole; a hex id may be s
   return m[0];
 };
 
+// `tab` also takes `viewing` (the tab the user is looking at) or words from a title or URL, for tabs they opened themselves
+const seek = (p, words) => {
+  const w = words.toLowerCase(), m = !w || /^\d+$/.test(w) ? [] : p.filter(t => w === 'viewing' ? t.viewing : `${t.title} ${t.url}`.toLowerCase().includes(w));
+  if (m.length > 1) throw new Error(`several tabs match "${words}": ` + m.map(t => sid(t.targetId)).join(' '));
+  return m[0];
+};
+
 // loop = saved script that repeats; def = same, saved but not started (a premade tool: `run NAME`).
 function define(r, go) {
   const m = r.match(/^(\S+)((?:\s+\w+=\S+)*)\s*(?::\s*([^]*))?$/);
@@ -490,8 +501,8 @@ function define(r, go) {
 }
 
 const C = {
-  tabs: async () => (await pages()).map(t => `${sid(t.targetId)}${t.targetId === cur()?.id ? '*' : ' '} ${t.title.slice(0, 60)} | ${t.url.slice(0, 120)}${t.attached ?? tabs.has(t.targetId) ? ' [debugger]' : ''}`).join('\n'),
-  tab: async a => { const t = find(await pages(), a[0]); if (!t) throw new Error('no such tab'); await attach(t.targetId, true); cur().url = t.url; },
+  tabs: async () => (await pages()).map(t => `${sid(t.targetId)}${t.targetId === (cur() || parked)?.id ? '*' : ' '} ${t.title.slice(0, 60)} | ${t.url.slice(0, 120)}${t.attached ?? tabs.has(t.targetId) ? ' [debugger]' : ''}${t.group ? ` [${t.group}]` : ''}${t.viewing ? ' [viewing]' : ''}`).join('\n'),
+  tab: async (a, r) => { const p = await pages(), t = find(p, a[0]) || seek(p, r); if (!t) throw new Error('no such tab'); await attach(t.targetId, true); cur().url = t.url; },
   new: async (a, rawArg) => { const { targetId } = await bsend('Target.createTarget', { url: 'about:blank' }); await attach(targetId, true); return sid(targetId) + ' ' + (rawArg ? await C.go(a, rawArg) : ''); },
   close: async a => { const p = await pages(), t = a[0] ? find(p, a[0]) : p.find(t => t.targetId === cur()?.id); if (!t) throw new Error('no such tab'); drop(t.targetId); if (main?.id === t.targetId) lost = null; await bsend('Target.closeTarget', { targetId: t.targetId }); },
   go: async (a, r) => {
@@ -565,10 +576,7 @@ const C = {
   },
   panic: async () => { // STOP: loops off, inputs released, overlay gone, debugger detached; nothing runs again until `resume`
     halted = true; for (const l of L.values()) l.on = false; TR.clear();
-    await Promise.race([Promise.all([release(), ovOff()]), sleep(600)]);
-    if (ws && ws === ext) ext.send(JSON.stringify({ detach: 1 }));
-    else for (const t of tabs.values()) bsend('Target.detachFromTarget', { sessionId: t.sid }).catch(() => {});
-    tabs.clear(); injId.clear(); kids.clear(); focus.clear(); dlgs.clear(); main = lost = null;
+    await detachAll(); lost = parked = null;
     return 'STOPPED';
   },
   reload: async () => { await connect(); if (ws !== ext) return 'no extension to reload'; await raw('Parachute.reload'); return 'extension reloading'; }, // after an update
@@ -730,7 +738,7 @@ async function steps(lines, ctx) {
       if (!Object.hasOwn(C, name)) throw new Error('unknown command');
       if (!/^(panic|resume|why)$/.test(name)) halt();
       if (ctx.bg && !cur() && PAGE.test(name)) throw new Error('the tab this loop ran on is gone'); // a background loop never opens one
-      if (INPUT.test(name) && !ctx.dry) await ready(); // the pointer and held keys belong to a tab
+      if ((INPUT.test(name) || (parked && (PAGE.test(name) || /^(loop|start)$/.test(name)))) && !ctx.dry) await ready(); // the pointer and held keys belong to a tab
       if (ctx.hold && cur() && ctx.hold.tab !== cur()) { ctx.hold.free(); ctx.hold.tab = cur(); ctx.hold.free = await enter(cur()); }
       const r0 = CODE.test(name) ? rest : await interp(rest, ctx);
       if (ctx.dry) { out.push(`${name} ${r0}`.trim() + (/^(when|until)$/.test(name) ? ' => ' + fmt(await expr(rest, ctx)) : '')); continue; }
@@ -753,7 +761,7 @@ async function steps(lines, ctx) {
   }
   return { text: out.join('\n'), imgs, skipped };
 }
-const exec = script => als.run({ tab: alive(main), main: true }, async () => {
+const handle = script => als.run({ tab: alive(main), main: true }, async () => {
   let r;
   const trace = [], hold = /^\s*(panic|resume|stop|off|quit|why)\b/.test(script) ? null : { tab: cur(), free: await enter(cur()) }; // STOP never waits for a trigger's action
   try { r = await play(script, { hold, trace, t0: Date.now() }); }
@@ -767,6 +775,28 @@ const exec = script => als.run({ tab: alive(main), main: true }, async () => {
   if (notes.length) r.text = [r.text, ...notes.splice(0).map(n => 'note: ' + n)].filter(Boolean).join('\n');
   return r;
 });
+
+// ---------- letting go ----------
+async function detachAll() { // inputs released, overlay gone, debugger detached (which takes the browser's debugging bar with it)
+  await Promise.race([Promise.all([release(), ovOff()]), sleep(600)]);
+  if (ws && ws === ext) ext.send(JSON.stringify({ detach: 1 }));
+  else for (const t of tabs.values()) bsend('Target.detachFromTarget', { sessionId: t.sid }).catch(() => {});
+  tabs.clear(); injId.clear(); kids.clear(); focus.clear(); dlgs.clear(); main = null;
+}
+// the border and the debugging bar are up only while the agent is at work: IDLE ms after its last script the tabs are let go
+const IDLE = +process.env.PARACHUTE_IDLE || 30000;
+let scripts = 0, idle, going;
+const arm = () => { clearTimeout(idle); idle = setTimeout(() => going = letGo(), IDLE); };
+async function letGo() {
+  if (TR.size || [...L.values()].some(l => l.on)) return arm(); // loops and triggers are still the agent at work
+  if (!tabs.size) return;
+  parked = alive(main) || parked;
+  await detachAll();
+}
+const exec = async script => {
+  scripts++; clearTimeout(idle);
+  try { await going; return await handle(script); } finally { if (!--scripts) arm(); }
+};
 
 // ---------- loops ----------
 async function spin(l) {

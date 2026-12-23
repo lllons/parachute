@@ -6,11 +6,21 @@ const attached = new Set();
 const cmd = (tabId, sessionId, method, p) => chrome.debugger.sendCommand(sessionId ? { tabId, sessionId } : { tabId }, method, p);
 let ws;
 const send = o => ws?.readyState === 1 && ws.send(JSON.stringify(o));
+// Tabs the agent opens sit in one group per window, red while the agent is at work and green once it has let go.
+// A tab of yours that it only attaches to is left where it is.
+const GROUP = 'AGENTWORKING', colour = () => attached.size ? 'red' : 'green';
+const paint = async () => { for (const g of await chrome.tabGroups.query({ title: GROUP })) await chrome.tabGroups.update(g.id, { color: colour() }).catch(() => {}); };
+async function join(tabId) {
+  const { windowId } = await chrome.tabs.get(tabId), [g] = await chrome.tabGroups.query({ title: GROUP, windowId });
+  const groupId = await chrome.tabs.group(g ? { groupId: g.id, tabIds: tabId } : { tabIds: tabId, createProperties: { windowId } });
+  if (!g) await chrome.tabGroups.update(groupId, { title: GROUP, color: 'red' });
+}
 
 async function attach(tabId) {
   if (attached.has(tabId)) return;
   try { await chrome.debugger.attach({ tabId }, '1.3'); } catch (e) { if (!/already attached/i.test(e.message)) throw e; }
   attached.add(tabId);
+  paint();
 }
 // Screenshots are cut and scaled here, never with a CDP `clip`: to take a clipped one Chrome shrinks the page you see to
 // that rectangle. While someone is looking, a screencast keeps the newest frame here, so a look is a crop, not a capture.
@@ -59,9 +69,17 @@ async function picture(tabId, { rect, scale, points, width, height, after, strea
   return { data: btoa(s), size: `${out.width}x${out.height}`, live: usable };
 }
 async function run(method, p, sid) {
-  if (method === 'Target.getTargets') return { targetInfos: (await chrome.tabs.query({})).map(t => ({ targetId: String(t.id), type: 'page', title: t.title || '', url: t.url || '', attached: attached.has(t.id) })) };
+  if (method === 'Target.getTargets') {
+    const front = await chrome.windows.getLastFocused().catch(() => null), ours = new Map((await chrome.tabGroups.query({ title: GROUP })).map(g => [g.id, g.color]));
+    return { targetInfos: (await chrome.tabs.query({})).map(t => ({ targetId: String(t.id), type: 'page', title: t.title || '', url: t.url || '', attached: attached.has(t.id),
+      viewing: t.active && t.windowId === front?.id, group: ours.has(t.groupId) ? `${GROUP} ${ours.get(t.groupId)}` : '' })) };
+  }
   if (method === 'Target.attachToTarget') { await attach(+p.targetId); return { sessionId: p.targetId }; }
-  if (method === 'Target.createTarget') return { targetId: String((await chrome.tabs.create({ url: p.url, active: true })).id) };
+  if (method === 'Target.createTarget') {
+    const { id } = await chrome.tabs.create({ url: p.url, active: true });
+    await join(id).catch(() => {}); // a window that cannot group still gets its tab
+    return { targetId: String(id) };
+  }
   if (method === 'Target.closeTarget') { await chrome.tabs.remove(+p.targetId); return { success: true }; }
   if (method === 'Browser.close') return {}; // never close the user's browser
   if (method === 'Parachute.reload') { setTimeout(() => chrome.runtime.reload(), 300); return {}; } // loads the updated files from disk
@@ -74,6 +92,7 @@ async function run(method, p, sid) {
 async function detachAll() { // daemon gone: release every tab so the "is debugging this browser" bar disappears
   for (const t of await chrome.debugger.getTargets()) if (t.attached && t.tabId) chrome.debugger.detach({ tabId: t.tabId }).catch(() => {});
   attached.clear();
+  paint();
   for (const f of live.values()) clearTimeout(f.idle);
   live.clear();
 }
@@ -104,9 +123,11 @@ chrome.debugger.onEvent.addListener((s, method, params) => {
 });
 chrome.debugger.onDetach.addListener((s, reason) => { // the tab closed, or the user cancelled the debugging bar
   attached.delete(s.tabId); clearTimeout(live.get(s.tabId)?.idle); live.delete(s.tabId);
+  paint();
   send({ method: 'Parachute.detached', params: { targetId: String(s.tabId), reason } });
 });
 chrome.runtime.onStartup.addListener(connect); // after a browser restart: reconnect at once, not at the next alarm
+chrome.runtime.onStartup.addListener(paint); // a restored group is not being worked on
 chrome.alarms.create('wake', { periodInMinutes: 0.5 }); // revives the service worker so it reconnects after the daemon restarts
 chrome.alarms.onAlarm.addListener(connect);
 // traffic keeps the service worker alive; with no daemon an API call does, so the 2 s retry goes on and a new daemon is found at once

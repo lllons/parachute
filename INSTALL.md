@@ -41,8 +41,8 @@ MCP can run `node mcp.mjs "tabs"`; `ref.txt` lists the commands.
 ## The "debugging this browser" bar
 
 While the agent controls a tab, the browser shows a bar saying Parachute **started debugging this browser**.
-This is expected: the browser shows it for any extension that can click and type in a page. It goes away when
-Parachute stops. To stop the agent, click the Parachute toolbar icon (or press Alt+Shift+X). The bar's
+This is expected: the browser shows it for any extension that can click and type in a page. It goes away, with the green border, 30 seconds after
+the agent stops using the browser. To stop the agent, click the Parachute toolbar icon (or press Alt+Shift+X). The bar's
 **Cancel** button only detaches until the agent's next command.
 
 ## Updates
