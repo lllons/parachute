@@ -36,9 +36,9 @@ Both pick each move from the board with the same rule. [Video](docs/media/2048.m
 
 ### Cookie Clicker
 
-![Cookie Clicker, 50 clicks, both tools side by side](docs/media/cookie.gif)
+![Cookie Clicker, 50 clicks, both tools side by side](docs/media/clicker.gif)
 
-[Video](docs/media/cookie.mp4).
+[Video](docs/media/clicker.mp4).
 
 ### Reaction time
 
