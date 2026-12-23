@@ -11,6 +11,38 @@ px 300 150 400 150           -> #f7f7f7 #000000   (pixel colours from one captur
 js game.score                runs in the page
 ```
 
+## Good and bad scripts
+
+Every call costs a model turn; commands inside one call cost milliseconds.
+
+```
+# bad: three calls, and the model looks at a picture in between
+click 400 300
+shot
+click 500 300
+
+# good: one call, waits for the page itself
+click 400 300; waitfor await js('!!document.querySelector(".next")'); click 500 300; js document.title
+
+# good: something that repeats runs without the model
+loop jump every=30 : key space
+```
+
+## When something fails
+
+A failed reply ends with `[code]` and what to do: `tab-closed`, `debugger-detached`, `waitfor-timeout`,
+`browser-timeout`, `cross-origin-iframe`, `dialog-open`, `not-connected`, `page-load`, `bad-command`, `page-code`,
+`stopped-by-user`.
+
+```
+why               last failure, what ran before it, loops that died
+why jump          why that loop stopped
+verbose; ...      add a timeline of this script to the reply
+dry : key a; when false; key b     show what would run, send nothing
+```
+
+A loop that dies says so once, at the end of your next reply.
+
 ## Sequences and premade tools
 
 A script already is a batch: commands run one after another and stop at the first error. Breaks and reuse:

@@ -14,4 +14,4 @@ The page shows what the agent is doing (`cursor.js`, injected into the tab being
 
 ## Files
 
-`parachute.mjs` daemon (CDP, commands, loops, HTTP) · `mcp.mjs` MCP shim + CLI · `ref.txt` tool text · `cursor.js` agent-cursor overlay · `loops.json` saved loops · `ext/` bridge extension (MV3) · `launch.cmd` start Edge with Parachute · `brand/` logo and icon · `data/` settings and logged values · `profile/` own-browser profile (`PARACHUTE_OWN` only)
+`parachute.mjs` daemon (CDP, commands, loops, HTTP) · `mcp.mjs` MCP shim + CLI · `ref.txt` tool text · `agents.mjs` registers agents · `ocr.ps1` / `ocr.jxa` text reading (Windows / macOS) · `cursor.js` agent-cursor overlay · `loops.json` saved loops · `ext/` bridge extension (MV3) · `launch.cmd` start Edge with Parachute · `brand/` logo and icon · `data/` settings and logged values · `profile/` own-browser profile (`PARACHUTE_OWN` only)

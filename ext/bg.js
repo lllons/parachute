@@ -59,7 +59,7 @@ async function picture(tabId, { rect, scale, points, width, height, after, strea
   return { data: btoa(s), size: `${out.width}x${out.height}`, live: usable };
 }
 async function run(method, p, sid) {
-  if (method === 'Target.getTargets') return { targetInfos: (await chrome.tabs.query({})).map(t => ({ targetId: String(t.id), type: 'page', title: t.title || '', url: t.url || '' })) };
+  if (method === 'Target.getTargets') return { targetInfos: (await chrome.tabs.query({})).map(t => ({ targetId: String(t.id), type: 'page', title: t.title || '', url: t.url || '', attached: attached.has(t.id) })) };
   if (method === 'Target.attachToTarget') { await attach(+p.targetId); return { sessionId: p.targetId }; }
   if (method === 'Target.createTarget') return { targetId: String((await chrome.tabs.create({ url: p.url, active: true })).id) };
   if (method === 'Target.closeTarget') { await chrome.tabs.remove(+p.targetId); return { success: true }; }
@@ -102,7 +102,11 @@ chrome.debugger.onEvent.addListener((s, method, params) => {
   if (method.startsWith('Target.') && params.sessionId) params = { ...params, sessionId: tab + ':' + params.sessionId };
   send({ method, params, sessionId: s.sessionId ? tab + ':' + s.sessionId : tab });
 });
-chrome.debugger.onDetach.addListener(s => { attached.delete(s.tabId); clearTimeout(live.get(s.tabId)?.idle); live.delete(s.tabId); });
+chrome.debugger.onDetach.addListener((s, reason) => { // the tab closed, or the user cancelled the debugging bar
+  attached.delete(s.tabId); clearTimeout(live.get(s.tabId)?.idle); live.delete(s.tabId);
+  send({ method: 'Parachute.detached', params: { targetId: String(s.tabId), reason } });
+});
+chrome.runtime.onStartup.addListener(connect); // after a browser restart: reconnect at once, not at the next alarm
 chrome.alarms.create('wake', { periodInMinutes: 0.5 }); // revives the service worker so it reconnects after the daemon restarts
 chrome.alarms.onAlarm.addListener(connect);
 setInterval(() => send({ ka: 1 }), 20000); // traffic keeps the service worker alive

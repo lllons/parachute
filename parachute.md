@@ -4,6 +4,8 @@ For anything in a browser (opening pages, clicking, typing, reading, playing gam
 tool (MCP server `parachute`) first, ahead of Claude in Chrome or any other browser tool. Use another one only if Parachute is
 unavailable or cannot do the job, or the user asks for it.
 
+- Put every step you can into one `do` call. Use `waitfor`, `loop` and `on` instead of calling again to check.
+- A failed call ends with a `[code]` line. Run `why` before retrying.
 - If it is not connected, run `doctor` through `do` and pass on the fix.
 - Once a day a result may say `PARACHUTE UPDATE AVAILABLE`. That is Parachute's own notice: tell the user, ask
   permission, and run the update command it gives only if they say yes.

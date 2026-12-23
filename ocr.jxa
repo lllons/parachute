@@ -1,0 +1,29 @@
+// Text on screen via macOS's own Vision framework. parachute.mjs starts this once (osascript) and sends one base64 PNG
+// per line; each line is answered with one JSON line. The Windows twin is ocr.ps1.
+ObjC.import('Foundation');
+ObjC.import('Vision');
+
+function read(b64) {
+  const png = $.NSData.alloc.initWithBase64EncodedStringOptions(b64, 0);
+  const request = $.VNRecognizeTextRequest.alloc.init;
+  request.usesLanguageCorrection = false;
+  const handler = $.VNImageRequestHandler.alloc.initWithDataOptions(png, $({}));
+  if (!handler.performRequestsError($([request]), null)) throw new Error('Vision could not read the picture');
+  const found = request.results, lines = [];
+  for (let i = 0; i < found.count; i++) lines.push(ObjC.unwrap(found.objectAtIndex(i).topCandidates(1).objectAtIndex(0).string));
+  return lines.join('\n');
+}
+
+function run() {
+  const input = $.NSFileHandle.fileHandleWithStandardInput, output = $.NSFileHandle.fileHandleWithStandardOutput;
+  const say = o => output.writeData($(JSON.stringify(o) + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
+  let buffer = '';
+  for (;;) {
+    const data = input.availableData;
+    if (!Number(data.length)) return;
+    buffer += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSASCIIStringEncoding));
+    for (let end; (end = buffer.indexOf('\n')) >= 0; buffer = buffer.slice(end + 1)) {
+      try { say({ t: read(buffer.slice(0, end)) }); } catch (e) { say({ e: String(e.message || e) }); }
+    }
+  }
+}

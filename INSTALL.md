@@ -4,7 +4,7 @@ Written so you can hand it to your agent: **"Read INSTALL.md and install Parachu
 
 ## What you need
 
-- **Windows 10 or 11.** Parachute is built and tested only on Windows (`read` uses the OCR built into Windows).
+- **Windows 10 or 11, or macOS.** `read` uses the OCR built into each.
 - [Node.js](https://nodejs.org) 22 or newer
 - Microsoft Edge or Google Chrome
 - An agent that can use MCP tools or run commands: Claude Code, Codex, Gemini CLI, Cursor, VS Code, Claude Desktop, Freebuff or another
@@ -24,7 +24,7 @@ It does this:
    browser tools. A file it changes is kept beside it as `*.parachute-bak`.
 2. **Opens your browser.** You then make the clicks, which no program is allowed to make for you:
    go to `edge://extensions` or `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, paste
-   (the folder path is already copied) and **Select Folder**.
+   (the folder path is already copied; on macOS press **Cmd+Shift+G** in the folder window first) and **Select Folder**.
 3. **Waits and checks.** It prints `Ready` when everything works.
 
 It uses your default browser if that is Chrome, otherwise Edge. To choose: `node mcp.mjs setup chrome` or
@@ -46,6 +46,15 @@ Parachute stops. To stop the agent, click the Parachute toolbar icon (or press A
 
 On the first use of each day Parachute checks its git copy. If there is a newer version, your agent tells you and
 asks before updating. To update by hand: `node mcp.mjs update` (pulls, reloads the extension, runs setup again).
+
+## When a call fails
+
+The reply ends with a code such as `[tab-closed]`, `[debugger-detached]`, `[waitfor-timeout]` or
+`[cross-origin-iframe]` and what to do. `why` shows the last failure and what ran before it, `why NAME` why a loop
+died, `verbose` adds a timeline to a reply, and `dry : cmds` shows what a script would do without sending anything.
+
+If the browser is closed or restarts, the next command starts it again and goes back to the page the agent was on.
+Loops are not restarted by themselves: run `start NAME`.
 
 ## Something wrong?
 

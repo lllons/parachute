@@ -1,6 +1,6 @@
 # Limits and security
 
-- Windows only: built and tested there (`read` uses Windows OCR).
+- Windows and macOS. Linux is not supported. On macOS the extension path has not been tried by hand, `launch` and `cmd` key shortcuts (copy, select all) are untested.
 - A "started debugging this browser" bar shows while a tab is attached; the browser requires it.
 - Tabs worked on at the same time are kept rendering with focus emulation; tested in `PARACHUTE_OWN` mode, not yet through the extension.
 - Browser only. Native-window input (SendInput) is not built.

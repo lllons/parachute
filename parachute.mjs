@@ -2,6 +2,7 @@
 // Zero dependencies (Node 22+). Docs: README.md. Tool cheat-sheet: ref.txt.
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -15,8 +16,11 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const UI = +process.env.PARACHUTE_UI || 7788, DBG = +process.env.PARACHUTE_PORT || 9333;
 const PROFILE = process.env.PARACHUTE_PROFILE || path.join(DIR, 'profile');
 const OWN = process.env.PARACHUTE_OWN === '1'; // default: drive tabs of your own browser through the ext/ extension. 1 = launch a separate Chrome/Edge instead.
-const BROWSERS = [process.env.PARACHUTE_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', process.env.LOCALAPPDATA + '/Google/Chrome/Application/chrome.exe'];
+const MAC = process.platform === 'darwin'; // otherwise Windows
+const inApps = app => ['', os.homedir()].map(d => `${d}/Applications/${app}.app/Contents/MacOS/${app}`);
+const EDGE_PATHS = MAC ? inApps('Microsoft Edge') : ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'];
+const CHROME_PATHS = MAC ? inApps('Google Chrome') : ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', process.env.LOCALAPPDATA + '/Google/Chrome/Application/chrome.exe'];
+const BROWSERS = [process.env.PARACHUTE_BROWSER, ...EDGE_PATHS, ...CHROME_PATHS];
 // Game flags: no background throttling, no occlusion pause, DPR 1 (cheaper frames, css px == device px).
 const FLAGS = ['--remote-debugging-port=' + DBG, '--user-data-dir=' + PROFILE, '--no-first-run', '--no-default-browser-check', '--force-device-scale-factor=1', '--force-color-profile=srgb',
   '--window-size=1280,800', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling',
@@ -29,19 +33,25 @@ const CFG = { size: 1, label: 'full', border: true, ...(fs.existsSync(SET) ? JSO
 const overlay = () => `window.__plc=${JSON.stringify(CFG)};window.__pl&&__pl({cfg:window.__plc});` + OVERLAY;
 fs.mkdirSync(path.join(DIR, 'data'), { recursive: true });
 const TO = +process.env.PARACHUTE_TIMEOUT || 8000; // no CDP call may hang longer than this (a "Leave site?" dialog or a frozen tab used to hang it forever)
-const running = exe => new RegExp(exe.replace('.', '\\.'), 'i').test(spawnSync('tasklist', ['/NH'], { encoding: 'utf8' }).stdout || '');
-const exeOf = re => BROWSERS.find(p => p && re.test(p) && fs.existsSync(p)), EXT_DIR = path.join(DIR, 'ext');
-const EDGE = exeOf(/msedge/), CHROME = exeOf(/chrome\.exe$/i);
-const APPS = { edge: { name: 'Edge', exe: EDGE, proc: 'msedge.exe', page: 'edge://extensions' }, chrome: { name: 'Chrome', exe: CHROME, proc: 'chrome.exe', page: 'chrome://extensions' } };
-const browserUp = () => running('msedge.exe') || running('chrome.exe');
-// `setup chrome|edge`, else the Windows default browser, else whichever is installed
+const installed = (paths, re) => [re.test(process.env.PARACHUTE_BROWSER || '') && process.env.PARACHUTE_BROWSER, ...paths].find(p => p && fs.existsSync(p)), EXT_DIR = path.join(DIR, 'ext');
+const EDGE = installed(EDGE_PATHS, /msedge|Microsoft Edge/), CHROME = installed(CHROME_PATHS, /chrome(\.exe)?$/i);
+const APPS = { edge: { name: 'Edge', exe: EDGE, proc: MAC ? 'Microsoft Edge' : 'msedge.exe', page: 'edge://extensions' }, chrome: { name: 'Chrome', exe: CHROME, proc: MAC ? 'Google Chrome' : 'chrome.exe', page: 'chrome://extensions' } };
+const out1 = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).stdout || '';
+const running = app => MAC ? spawnSync('pgrep', ['-x', app.proc]).status === 0 : out1('tasklist', ['/NH']).toLowerCase().includes(app.proc);
+const browserUp = () => Object.values(APPS).some(running);
+// start the everyday browser (or bring it forward), with none of Parachute's flags
+const startApp = app => spawn(...(MAC ? ['open', ['-a', app.exe.split('/Contents/')[0]]] : [app.exe, []]), { detached: true, stdio: 'ignore' }).unref();
+const defaultApp = () => MAC
+  ? (/LSHandlerRoleAll = "com\.microsoft\.edgemac";\s*LSHandlerURLScheme = https;/i.test(out1('defaults', ['read', os.homedir() + '/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure', 'LSHandlers'])) ? 'edge' : 'chrome')
+  : (/ChromeHTML/i.test(out1('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice', '/v', 'ProgId'])) ? 'chrome' : 'edge');
+// `setup chrome|edge`, else the default browser, else whichever is installed
 const pickApp = want => {
   if (want && !APPS[want]) throw new Error('setup [chrome|edge]');
-  const def = /ChromeHTML/i.test(spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice', '/v', 'ProgId'], { encoding: 'utf8' }).stdout || '') ? 'chrome' : 'edge';
-  const app = APPS[want || (APPS[def].exe ? def : def === 'edge' ? 'chrome' : 'edge')];
-  if (!app.exe) throw new Error(app.name + ' not found: set PARACHUTE_BROWSER to its .exe');
+  const def = defaultApp(), app = APPS[want || (APPS[def].exe ? def : def === 'edge' ? 'chrome' : 'edge')];
+  if (!app.exe) throw new Error(app.name + ' not found: set PARACHUTE_BROWSER to its executable');
   return app;
 };
+const SEEN = path.join(DIR, 'data', 'browser'); // which browser the extension last connected from
 // what `launch` starts Edge with: the bridge extension + flags that keep a covered window running (otherwise the game tab goes `hidden` and freezes)
 const EDGE_ARGS = ['--profile-directory=Default', '--load-extension=' + EXT_DIR, '--disable-features=DisableLoadExtensionCommandLineSwitch,CalculateNativeWinOcclusion',
   '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
@@ -56,11 +66,14 @@ let extApp = '', ws, ext = null, rdy, nid = 0, main = null, waiters = [], LIVE =
 const pend = new Map(), tabs = new Map(), dlgs = new Map(); // tabs: targetId -> attached tab; dlgs: sessionId -> open JS/beforeunload dialog
 // every script, `@ID` block, loop and trigger has its own current tab, so several tabs are worked on at once
 const als = new AsyncLocalStorage(); // { tab, main: may move `main`, pinned: never falls back to another tab }
-const newTab = id => ({ id, sid: '', pos: [0, 0], held: new Map(), heldBtn: new Set(), sampT: 0, sampP: [-99, -99], light: false, actedT: 0, capQ: Promise.resolve(), routed: Promise.resolve(), busy: 0, acting: null }); // busy: scripts at work here; acting: a trigger's action in progress
+const newTab = id => ({ id, url: '', sid: '', pos: [0, 0], held: new Map(), heldBtn: new Set(), sampT: 0, sampP: [-99, -99], light: false, actedT: 0, capQ: Promise.resolve(), routed: Promise.resolve(), busy: 0, acting: null }); // busy: scripts at work here; acting: a trigger's action in progress
 const alive = t => t && tabs.get(t.id) === t ? t : null;
 const cur = () => alive(als.getStore() ? als.getStore().tab : main);
 const pick = t => { const c = als.getStore(); if (c) c.tab = t; if (!c || c.main) main = t; };
 const drop = id => { const t = tabs.get(id); if (t) { clearTimeout(t.sampT); dlgs.delete(t.sid); tabs.delete(id); } };
+let lost = null; // the tab to go back to after the browser or extension restarts
+const notes = []; // things that happened between calls (a loop died, a tab closed): told to the agent once, with its next reply
+const note = s => { notes.push(s); if (notes.length > 10) notes.shift(); };
 // cross-origin iframes (where most web games live) do not get input sent to the page: each has its own session
 const kids = new Map(), focus = new Map(); // iframe session -> {frameId, parent session}; tab session -> session last clicked (keys go there)
 const AUTO = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true };
@@ -79,6 +92,8 @@ function onMsg(data) {
   const m = JSON.parse(data);
   if (m.panic) return C.panic(); // the extension's toolbar button
   if (m.id) { const p = pend.get(m.id); pend.delete(m.id); if (p) m.error ? p.rej(new Error(m.error.message)) : p.res(m.result); return; }
+  if (m.method === 'Parachute.detached') return detached(m.params);
+  if (m.method === 'Page.frameNavigated' && !m.params.frame.parentId) { for (const t of tabs.values()) if (t.sid === m.sessionId) t.url = m.params.frame.url; }
   if (m.method === 'Page.javascriptDialogOpening') dlgs.set(m.sessionId, { sid: m.sessionId, type: m.params.type, message: (m.params.message || '').slice(0, 120) });
   else if (m.method === 'Page.javascriptDialogClosed') dlgs.delete(m.sessionId);
   else if (m.method === 'Target.attachedToTarget' && m.params.targetInfo.type === 'iframe') {
@@ -90,14 +105,32 @@ function onMsg(data) {
   }
   waiters = waiters.filter(w => !(w.m === m.method && w.sid === m.sessionId) || (w.res(), false));
 }
+function detached({ targetId, reason }) { // from the extension: a tab closed, or the user cancelled the debugging bar
+  const t = tabs.get(targetId);
+  if (!t) return;
+  injId.delete(t.sid);
+  if (reason !== 'target_closed') return note(`[debugger-detached] the debugging bar on tab ${targetId} was cancelled: the next command re-attaches (to stop the agent the user clicks the Parachute icon)`);
+  if (t === main) lost = { id: t.id, url: t.url, closed: Date.now() };
+  drop(targetId);
+  note(`[tab-closed] tab ${targetId} ${t.url} was closed`);
+}
 const HALTED = 'halted: the user pressed STOP. Ask them before going on, then run "resume"';
 const halt = () => { if (halted) throw new Error(HALTED); };
-function onClose() { for (const p of pend.values()) p.rej(new Error('browser closed')); pend.clear(); tabs.clear(); injId.clear(); kids.clear(); focus.clear(); dlgs.clear(); main = null; }
+function onClose() {
+  if (alive(main)) lost = { id: main.id, url: main.url };
+  else if (lost?.closed && Date.now() - lost.closed < 5000) delete lost.closed; // its tabs closed because the browser did
+  for (const p of pend.values()) p.rej(new Error('browser closed')); pend.clear(); tabs.clear(); injId.clear(); kids.clear(); focus.clear(); dlgs.clear(); main = null;
+}
 
 async function connect() {
   if (ws?.readyState === 1) return;
   if (!OWN) { // wait for the extension (its service worker reconnects within ~30 s if it was asleep)
-    if (!ext && !browserUp()) throw new Error(`Edge/Chrome is not running: open it (or run "launch" for Edge with anti-freeze flags); "doctor" says what is wrong`);
+    if (!ext && !browserUp()) { // closed since it was set up: start it again
+      const app = APPS[fs.existsSync(SEEN) ? fs.readFileSync(SEEN, 'utf8') : ''];
+      if (!app?.exe) throw new Error(`Edge/Chrome is not running: open it (or run "launch" for Edge with anti-freeze flags); "doctor" says what is wrong`);
+      startApp(app);
+      note(`${app.name} was closed: started it again`);
+    }
     for (let i = 0; i < 175 && !ext; i++) await sleep(200);
     if (!ext) throw new Error(`the browser is running but the Parachute extension is not connected: run "setup" (one-time install); "doctor" says what is wrong`);
     ws = ext; return;
@@ -170,11 +203,21 @@ async function attach(id, front) { // front: show it to the user (`tab`, `new`);
   if (front && changed) await raw('Page.bringToFront', {}, t.sid);
   if (changed && CURSOR) sample(t.pos[0] || 40, t.pos[1] || 40, true);
 }
+const blank = async () => (await bsend('Target.createTarget', { url: 'about:blank' })).targetId;
 const init = () => als.run({ tab: null, main: true }, async () => {
   await connect();
   if (alive(main)) return;
-  const p = OWN ? await pages() : []; // extension mode never hijacks one of your tabs: no tab picked => open a new blank one
-  await attach(p.length ? p[0].targetId : (await bsend('Target.createTarget', { url: 'about:blank' })).targetId, true);
+  const was = lost, p = await pages();
+  lost = null;
+  if (was && !was.closed && /^https?:/.test(was.url)) { // the browser or extension restarted: back to the page the agent was on
+    const same = p.filter(t => t.url === was.url), t = same.find(t => t.targetId === was.id) || (same.length === 1 && same[0]);
+    if (t) { await attach(t.targetId, true); cur().url = was.url; }
+    else { await attach(await blank(), true); await C.go([], was.url); }
+    return note(`reconnected: back on ${was.url}${t ? '' : ' (opened again, so anything typed or scrolled there is gone)'}`);
+  }
+  const first = OWN && p[0]; // extension mode never hijacks one of your tabs: no tab picked => open a new blank one
+  await attach(first ? first.targetId : await blank(), true);
+  if (was) note(`your tab ${was.url || was.id} is gone: now on ${first ? 'another tab' : 'a new blank tab'}`);
 });
 const ready = async () => {
   if (cur() && ws?.readyState === 1) return;
@@ -219,7 +262,7 @@ const MOD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 }, BTN = { left: 1, right: 2
 const mods = () => [...cur().held.values()].reduce((m, d) => m | (MOD[d.key] || 0), 0);
 const NAMED = { space: [' ', 'Space', 32, ' '], enter: ['Enter', 'Enter', 13, '\r'], esc: ['Escape', 'Escape', 27], tab: ['Tab', 'Tab', 9], backspace: ['Backspace', 'Backspace', 8],
   delete: ['Delete', 'Delete', 46], left: ['ArrowLeft', 'ArrowLeft', 37], up: ['ArrowUp', 'ArrowUp', 38], right: ['ArrowRight', 'ArrowRight', 39], down: ['ArrowDown', 'ArrowDown', 40],
-  shift: ['Shift', 'ShiftLeft', 16], ctrl: ['Control', 'ControlLeft', 17], alt: ['Alt', 'AltLeft', 18] };
+  shift: ['Shift', 'ShiftLeft', 16], ctrl: ['Control', 'ControlLeft', 17], alt: ['Alt', 'AltLeft', 18], cmd: ['Meta', 'MetaLeft', 91], meta: ['Meta', 'MetaLeft', 91] };
 function K(n) { // shortcut: punctuation is sent with no vk code (its char code would be another key: ' = right arrow, . = delete)
   const l = n.toLowerCase(); let a = NAMED[l];
   if (!a && n.length === 1) a = [n, /[a-z]/i.test(n) ? 'Key' + n.toUpperCase() : /\d/.test(n) ? 'Digit' + n : '', /[a-z0-9]/i.test(n) ? n.toUpperCase().charCodeAt(0) : 0, n];
@@ -310,12 +353,12 @@ async function shot(s = .4, x = 0, y = 0, w, h) { // with the live frame on, the
 }
 
 // ---------- reading the screen ----------
-let reader = null; const reads = []; // one long-lived Windows PowerShell doing OCR (ocr.ps1), answering in order
+let reader = null; const reads = []; // one long-lived OCR process (ocr.ps1 on Windows, ocr.jxa on macOS), answering in order
 function ocr(png) {
   if (!reader) {
-    reader = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', fs.readFileSync(path.join(DIR, 'ocr.ps1'), 'utf8')], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    reader = spawn(...(MAC ? ['osascript', ['-l', 'JavaScript', path.join(DIR, 'ocr.jxa')]] : ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', fs.readFileSync(path.join(DIR, 'ocr.ps1'), 'utf8')]]), { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     readline.createInterface({ input: reader.stdout }).on('line', line => { const r = reads.shift(); if (!r) return; try { const m = JSON.parse(line); m.e ? r.rej(new Error('ocr: ' + m.e)) : r.res(m.t); } catch (e) { r.rej(e); } });
-    const gone = () => { reader = null; for (const r of reads.splice(0)) r.rej(new Error('ocr stopped (needs Windows 10 or later with an OCR language)')); };
+    const gone = () => { reader = null; for (const r of reads.splice(0)) r.rej(new Error('ocr stopped (needs Windows 10 or later with an OCR language, or macOS 10.15 or later)')); };
     reader.on('exit', gone).on('error', gone);
   }
   return new Promise((res, rej) => {
@@ -396,6 +439,28 @@ async function serve(tab) { // one per tab with triggers, so tabs do not wait fo
   ticking.delete(tab);
 }
 
+// ---------- why it stopped ----------
+const KINDS = [ // [code, pattern in the message, what to do]; the first match wins
+  ['stopped-by-user', /halted:/, 'the user pressed STOP: ask them before running "resume"'],
+  ['tab-closed', /no tab with|no target with|target closed|ran on is gone|no such tab/i, 'run "tabs" then "tab ID", or "new URL"'],
+  ['debugger-detached', /not attached|detached while|session with given id/i, 'the debugging bar was cancelled or DevTools opened: run the script again to re-attach'],
+  ['dialog-open', /shows a dialog/, 'run "dialog accept" or "dialog dismiss"'],
+  ['waitfor-timeout', /waitfor: timed out/, 'it never became true: check the expression with "js", or give it longer: waitfor 30000 EXPR'],
+  ['browser-timeout', /timed out after \d+s/, 'the tab is frozen or hidden: bring it forward with "tab ID", or "go" to the page again'],
+  ['not-connected', /not running|not connected|browser closed|did not start/i, 'run "doctor"'],
+  ['cross-origin-iframe', /cross-origin/i, 'js/waitfor see the top page only: use shot, px, read and click'],
+  ['page-load', /net::ERR_/, 'the page did not load: check the address and the network'],
+  ['bad-command', /unknown command|unknown key|no such (script|loop)/, 'see the command list in the tool description'],
+  ['page-code', /Error\b/, 'the code threw in the page: try the expression alone with "js"'],
+];
+function explain(msg, session) {
+  const [code, , hint] = KINDS.find(k => k[1].test(msg)) || ['error', 0, 'run "why" to see what led up to it'];
+  const framed = /^(page-code|waitfor-timeout)$/.test(code) && [...kids.keys()].some(k => rootOf(k) === session);
+  return `[${code}] ${hint}` + (framed ? '\n[cross-origin-iframe] this page holds a frame from another site that js/waitfor cannot see into: use shot, px, read and click' : '');
+}
+const timeline = trace => trace.map(s => `+${s.at}ms ${s.err ? 'FAIL' : 'ok'} ${s.line} (${s.ms}ms)`).join('\n');
+let failure = null; // the last script that failed, for `why`
+
 // ---------- commands ----------
 const url = u => /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : (/^(localhost|127\.)/.test(u) ? 'http://' : 'https://') + u;
 const expr = (code, ctx) => new AsyncFn('js', 'px', 'S', 'n', 'read', 'near', 'still', 'num', 'fired', 'return (' + code + ')')(ev, px, S, ctx?.loop?.n ?? 0, readText, near, still, num, name => TR.get(name)?.n ?? 0);
@@ -423,10 +488,10 @@ function define(r, go) {
 }
 
 const C = {
-  tabs: async () => (await pages()).map(t => `${sid(t.targetId)}${t.targetId === cur()?.id ? '*' : ' '} ${t.title.slice(0, 40)} ${t.url.slice(0, 90)}`).join('\n'),
-  tab: async a => { const t = find(await pages(), a[0]); if (!t) throw new Error('no such tab'); await attach(t.targetId, true); },
+  tabs: async () => (await pages()).map(t => `${sid(t.targetId)}${t.targetId === cur()?.id ? '*' : ' '} ${t.title.slice(0, 60)} | ${t.url.slice(0, 120)}${t.attached ?? tabs.has(t.targetId) ? ' [debugger]' : ''}`).join('\n'),
+  tab: async a => { const t = find(await pages(), a[0]); if (!t) throw new Error('no such tab'); await attach(t.targetId, true); cur().url = t.url; },
   new: async (a, rawArg) => { const { targetId } = await bsend('Target.createTarget', { url: 'about:blank' }); await attach(targetId, true); return sid(targetId) + ' ' + (rawArg ? await C.go(a, rawArg) : ''); },
-  close: async a => { const p = await pages(), t = a[0] ? find(p, a[0]) : p.find(t => t.targetId === cur()?.id); if (!t) throw new Error('no such tab'); await bsend('Target.closeTarget', { targetId: t.targetId }); drop(t.targetId); },
+  close: async a => { const p = await pages(), t = a[0] ? find(p, a[0]) : p.find(t => t.targetId === cur()?.id); if (!t) throw new Error('no such tab'); drop(t.targetId); if (main?.id === t.targetId) lost = null; await bsend('Target.closeTarget', { targetId: t.targetId }); },
   go: async (a, r) => {
     await ready(); const w = once('Page.loadEventFired', 10000), nav = await send('Page.navigate', { url: url(r) });
     if (nav.errorText) throw new Error(nav.errorText);
@@ -476,13 +541,32 @@ const C = {
     const d = { t: Date.now(), n, v: v.join(' ') }; DATA.push(d); if (DATA.length > 5000) DATA.shift();
     fs.appendFileSync(CSV, (fs.existsSync(CSV) ? '' : 't,name,value\n') + [d.t, n, d.v].map(x => /[",]/.test(x) ? `"${String(x).replace(/"/g, '""')}"` : x).join(',') + '\n');
   },
-  dry: async a => { const l = L.get(a[0]); if (!l) throw new Error('no such script'); return (await play(l.body, { loop: l, dry: true })).text; }, // print what a script would do, send nothing
+  dry: async (a, r) => { // what a saved script, or `dry : cmds`, would do; sends nothing
+    const inline = r.match(/^:\s*([^]*)$/), l = !inline && L.get(a[0]);
+    if (!inline && !l) throw new Error('no such script (for commands write: dry : cmd; cmd)');
+    return (await play(inline ? inline[1] : l.body, { loop: l || undefined, dry: true })).text;
+  },
+  verbose: (a, r, ctx) => { if (ctx.trace) ctx.trace.verbose = true; }, // add the timeline of this script to the reply
+  why: ([name]) => { // the last failure and what led to it, or why one loop/trigger stopped
+    if (name) {
+      const l = L.get(name), t = TR.get(name);
+      if (l) return `loop ${name}: ${l.on ? 'running' : 'stopped'}, ${l.n} runs${l.err ? ', died: ' + l.err : ''}\n:: ${l.body}`;
+      if (t) return `trigger ${name}: fired ${t.n} times${t.err ? ', last error: ' + t.err : ''}\n:: ${t.cond} :: ${t.body}`;
+      throw new Error('no such loop');
+    }
+    const out = [];
+    if (failure) out.push(`last failure, ${Math.round((Date.now() - failure.at) / 1000)}s ago:`, failure.error, `script: ${failure.script}`, ...(failure.trace.length ? ['what ran:', timeline(failure.trace)] : []), ...(failure.url ? [`page: ${failure.url}`] : []));
+    for (const l of L.values()) if (l.err) out.push(`loop ${l.name} died after ${l.n} runs: ${l.err}`);
+    for (const t of TR.values()) if (t.err) out.push(`trigger ${t.name}: ${t.err}`);
+    if (halted) out.push(HALTED);
+    return out.length ? out.concat('to check a fix without sending anything: dry : cmd; cmd').join('\n') : 'nothing has failed';
+  },
   panic: async () => { // STOP: loops off, inputs released, overlay gone, debugger detached; nothing runs again until `resume`
     halted = true; for (const l of L.values()) l.on = false; TR.clear();
     await Promise.race([Promise.all([release(), ovOff()]), sleep(600)]);
     if (ws && ws === ext) ext.send(JSON.stringify({ detach: 1 }));
     else for (const t of tabs.values()) bsend('Target.detachFromTarget', { sessionId: t.sid }).catch(() => {});
-    tabs.clear(); injId.clear(); kids.clear(); focus.clear(); dlgs.clear(); main = null;
+    tabs.clear(); injId.clear(); kids.clear(); focus.clear(); dlgs.clear(); main = lost = null;
     return 'STOPPED';
   },
   reload: async () => { await connect(); if (ws !== ext) return 'no extension to reload'; await raw('Parachute.reload'); return 'extension reloading'; }, // after an update
@@ -491,9 +575,9 @@ const C = {
     if (OWN) return 'PARACHUTE_OWN=1: the browser starts by itself';
     if (ext) return 'extension already connected';
     if (!EDGE) throw new Error('launch is Edge only (Chrome ignores extensions given on the command line): run "setup chrome"');
-    if (running('msedge.exe')) for (let i = 0; i < 175 && !ext; i++) await sleep(200); // an installed extension takes up to 30 s to find a fresh daemon
+    if (running(APPS.edge)) for (let i = 0; i < 175 && !ext; i++) await sleep(200); // an installed extension takes up to 30 s to find a fresh daemon
     if (ext) return 'extension already connected';
-    if (running('msedge.exe')) throw new Error('Edge is already running, so it would ignore the extension. Close every Edge window, turn off Edge Settings > System and performance > "Startup boost" and "Continue running background extensions and apps", then launch again. Or run "setup" to install the extension permanently.');
+    if (running(APPS.edge)) throw new Error('Edge is already running, so it would ignore the extension. Close every Edge window, turn off Edge Settings > System and performance > "Startup boost" and "Continue running background extensions and apps", then launch again. Or run "setup" to install the extension permanently.');
     spawn(EDGE, [...EDGE_ARGS, ...(a[0] ? [url(a[0])] : [])], { detached: true, stdio: 'ignore' }).unref();
     for (let i = 0; i < 100 && !ext; i++) await sleep(200);
     if (!ext) throw new Error('Edge started but the extension did not connect within 20s: run "setup"');
@@ -501,15 +585,15 @@ const C = {
   },
   setup: async ([want]) => { // the permanent install needs the user's own clicks: browsers do not let a program load an extension into a running profile
     const app = pickApp(want);
-    spawnSync('clip', [], { input: EXT_DIR });
+    spawnSync(MAC ? 'pbcopy' : 'clip', [], { input: EXT_DIR });
     // edge:// and chrome:// addresses given on the command line are ignored: only the connected extension can open that page
     const here = ext && APPS[extApp] === app;
     if (here) await bsend('Target.createTarget', { url: app.page + '/' });
-    else spawn(app.exe, [], { detached: true, stdio: 'ignore' }).unref();
+    else startApp(app);
     return `${here ? 'The extensions page is open.' : `${app.name} is open: type ${app.page} in the address bar.`}
   a) Turn on "Developer mode".
   b) Click "Load unpacked".
-  c) Paste (the folder path is on your clipboard: ${EXT_DIR}) and press "Select Folder".
+  c) ${MAC ? 'In the folder window press Cmd+Shift+G, paste' : 'Paste'} (the folder path is on your clipboard: ${EXT_DIR}) and press "${MAC ? 'Select' : 'Select Folder'}".
 It stays installed. Only a person can do these clicks.
 While the agent works, a "started debugging this browser" bar appears: that is expected.`;
   },
@@ -573,7 +657,7 @@ While the agent works, a "started debugging this browser" bar appears: that is e
     const o = { imgs: [], text: '' };
     for (const n of a) {
       const l = L.get(n); if (!l) throw new Error('no such script: ' + n);
-      const p = await play(l.body, { loop: ctx.loop || { n: 0 }, gap: ctx.gap, bg: ctx.bg, hold: ctx.hold, depth: (ctx.depth || 0) + 1 });
+      const p = await play(l.body, { loop: ctx.loop || { n: 0 }, gap: ctx.gap, bg: ctx.bg, hold: ctx.hold, trace: ctx.trace, t0: ctx.t0, depth: (ctx.depth || 0) + 1 });
       o.imgs.push(...p.imgs); o.text += (o.text && p.text ? '\n' : '') + p.text;
     }
     return o;
@@ -584,12 +668,12 @@ While the agent works, a "started debugging this browser" bar appears: that is e
 };
 
 // script = commands split by newline or ';' (js/loop lines are taken whole). Any "{expr}" in args is replaced by its value.
-const split = s => s.split('\n').flatMap(l => /^\s*(@\S+\s+)?(js|loop|def|on)\s/.test(l) ? [l.trim()] : l.split(';').map(x => x.trim())).filter(Boolean);
+const split = s => s.split('\n').flatMap(l => /^\s*(@\S+\s+)?((js|loop|def|on)\s|dry\s*:)/.test(l) ? [l.trim()] : l.split(';').map(x => x.trim())).filter(Boolean);
 const interp = async (s, ctx) => { let r = s; for (const m of [...s.matchAll(/\{([^{}]*)\}/g)]) { const v = fmt(await expr(m[1], ctx)); r = r.replace(m[0], () => v); } return r; };
 const SEE = { key: 'key', down: 'key', up: 'key', type: 'key', shot: 'look', px: 'look', read: 'look', wait: 'wait', waitfor: 'wait' }; // overlay state a command sets by itself (mouse commands set theirs through mev)
 const INPUT = /^(key|down|up|click|move|mdown|mup|drag|wheel|type)$/;
 const PAGE = /^(js|px|shot|read|key|down|up|click|move|mdown|mup|drag|wheel|type|when|until|waitfor|close|on)$/; // commands that need a tab
-const CODE = /^(js|when|until|waitfor|loop|def|on)$/; // argument is code: never {…}-interpolated, never shown in the page
+const CODE = /^(js|when|until|waitfor|loop|def|on|dry)$/; // argument is code: never {…}-interpolated, never shown in the page
 const GONE = /no tab with|not attached|no target with|session with given id|target closed|detached while/i;
 // `@ID cmds` sections run on their tabs at the same time; commands before the first one run first
 async function play(script, ctx = {}) {
@@ -609,8 +693,9 @@ async function play(script, ctx = {}) {
     const t = find(await pages(), id);
     if (!t) throw new Error('no such tab');
     await attach(t.targetId);
+    cur().url = t.url;
     const hold = ctx.hold && { tab: cur(), free: await enter(cur()) };
-    try { return await steps(cmds, { ...ctx, hold }); } finally { hold?.free(); }
+    try { return await steps(cmds, { ...ctx, hold, at: id }); } finally { hold?.free(); }
   })));
   if (ctx.hold) ctx.hold.free = await enter(ctx.hold.tab);
   const ids = [...blocks.keys()], text = [head.text], imgs = [...head.imgs], failed = [];
@@ -627,10 +712,11 @@ async function steps(lines, ctx) {
   for (const line of lines) {
     if (ctx.gap && !first) { ov({ k: 'gap', c: 'gap ' + ctx.gap, s: 'wait', t: ctx.gap }); await sleep(ctx.gap); }
     first = false;
-    const [, name, rest] = line.match(/^(\S+)\s*([^]*)$/);
+    const [, name, rest] = line.match(/^(\S+)\s*([^]*)$/), began = Date.now();
+    const trace = err => ctx.trace?.length < 200 && name !== 'verbose' && ctx.trace.push({ at: began - ctx.t0, ms: Date.now() - began, line: (ctx.at ? `@${ctx.at} ` : '') + line.slice(0, 80), err });
     try {
       if (!Object.hasOwn(C, name)) throw new Error('unknown command');
-      if (!/^(panic|resume)$/.test(name)) halt();
+      if (!/^(panic|resume|why)$/.test(name)) halt();
       if (ctx.bg && !cur() && PAGE.test(name)) throw new Error('the tab this loop ran on is gone'); // a background loop never opens one
       if (INPUT.test(name) && !ctx.dry) await ready(); // the pointer and held keys belong to a tab
       if (ctx.hold && cur() && ctx.hold.tab !== cur()) { ctx.hold.free(); ctx.hold.tab = cur(); ctx.hold.free = await enter(cur()); }
@@ -639,23 +725,34 @@ async function steps(lines, ctx) {
       if (CURSOR) ov({ k: name, c: (ctx.loop ? `${ctx.loop.name} #${ctx.loop.n + 1} · ` : '') + (name === 'type' ? `type (${r0.length} chars)` : CODE.test(name) ? name : `${name} ${r0}`.trim()), s: SEE[name], t: name === 'wait' ? +r0 || 0 : undefined }); // code bodies and typed text stay out of the page
       let r = await C[name](r0.split(/\s+/).filter(Boolean), r0, ctx);
       const t = cur();
-      if (t && !/^(shot|px|read|wait|waitfor|when|until|gap|log|tabs|loops|run|dry|on|off|stream|doctor)$/.test(name)) t.actedT = Date.now();
+      if (t && !/^(shot|px|read|wait|waitfor|when|until|gap|log|tabs|loops|run|dry|on|off|stream|doctor|why|verbose)$/.test(name)) t.actedT = Date.now();
       if (r?.imgs) { imgs.push(...r.imgs); r = r.text; }
       if (r !== undefined && r !== '') out.push(fmt(r));
+      trace();
     } catch (e) {
-      if (e === SKIP) { skipped = true; break; }
+      if (e === SKIP) { trace(); skipped = true; break; }
+      const session = cur()?.sid;
       if (GONE.test(e.message) && cur()) drop(cur().id);
-      throw new Error(`${name}: ${e.message}`);
+      const err = new Error(`${name}: ${e.message}`);
+      err.why = e.why || explain(err.message, session);
+      trace(e.message);
+      throw err;
     }
   }
   return { text: out.join('\n'), imgs, skipped };
 }
 const exec = script => als.run({ tab: alive(main), main: true }, async () => {
   let r;
-  const hold = /^\s*(panic|resume|stop|off|quit)\b/.test(script) ? null : { tab: cur(), free: await enter(cur()) }; // STOP never waits for a trigger's action
-  try { r = await play(script, { hold }); } catch (e) { r = { text: '!' + e.message, imgs: [] }; }
+  const trace = [], hold = /^\s*(panic|resume|stop|off|quit|why)\b/.test(script) ? null : { tab: cur(), free: await enter(cur()) }; // STOP never waits for a trigger's action
+  try { r = await play(script, { hold, trace, t0: Date.now() }); }
+  catch (e) {
+    r = { text: `!${e.message}\n${e.why || explain(e.message)}`, imgs: [] };
+    failure = { at: Date.now(), script: script.slice(0, 500), error: r.text.slice(1), trace, url: cur()?.url || main?.url };
+  }
   finally { hold?.free(); }
-  if (!/^\s*(loop|loops|def|start|stop|rm|run|on|off|stream|read|dry|panic|resume|reload|launch|setup|doctor|selftest|dialog|cursor|tabs|quit)\b/.test(script) && !r.text.startsWith('!')) last = script; // what `loop NAME` repeats
+  if (trace.verbose) r.text += `${r.text && '\n'}timeline:\n${timeline(trace)}`;
+  if (!/^\s*(loop|loops|def|start|stop|rm|run|on|off|stream|read|dry|why|panic|resume|reload|launch|setup|doctor|selftest|dialog|cursor|tabs|quit)\b/.test(script) && !r.text.startsWith('!')) last = script; // what `loop NAME` repeats
+  if (notes.length) r.text = [r.text, ...notes.splice(0).map(n => 'note: ' + n)].filter(Boolean).join('\n');
   return r;
 });
 
@@ -672,7 +769,12 @@ async function spin(l) {
       if (++l.n >= l.max && l.max) break;
       await sleep(Math.max(0, l.every - (Date.now() - t)));
     }
-  } catch (e) { if (l.gen === gen) l.err = e.message; }
+  } catch (e) {
+    if (live()) { // not one that was just stopped or removed
+      l.err = `${e.message} ${(e.why || explain(e.message)).split('\n')[0]}`;
+      if (!halted) note(`loop ${l.name} died after ${l.n} runs: ${l.err} ("why ${l.name}" for more, "start ${l.name}" to run it again)`);
+    }
+  }
   if (l.gen === gen) l.on = false;
 }
 const LF = path.join(DIR, 'loops.json');
@@ -692,6 +794,7 @@ function bridge(q, sock) {
   } };
   onClose(); ext = ws = me;
   extApp = /Edg\//.test(q.headers['user-agent'] || '') ? 'edge' : 'chrome';
+  fs.writeFileSync(SEEN, extApp);
   let buf = Buffer.alloc(0), parts = [];
   sock.on('data', d => {
     buf = Buffer.concat([buf, d]);

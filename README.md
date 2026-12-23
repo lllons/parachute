@@ -84,7 +84,7 @@ Install Parachute from https://github.com/lllons/parachute on this computer. Clo
 
 Or do it yourself:
 
-**Windows 10/11 only.** Needs Node 22+ and Edge or Chrome. In this folder:
+**Windows 10/11 or macOS.** Needs Node 22+ and Edge or Chrome. In this folder:
 
 ```powershell
 node mcp.mjs setup
@@ -93,6 +93,20 @@ node mcp.mjs setup
 It connects your agents (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Claude Desktop, Freebuff, or any MCP client), walks you through adding the extension to Edge or Chrome (`setup chrome` picks Chrome), and checks that it works. Or tell your agent: *"read INSTALL.md and install Parachute"*. Something wrong: `node mcp.mjs doctor`.
 
 While the agent works, the browser shows a **"started debugging this browser"** bar. That is expected ([why](INSTALL.md)).
+
+## Getting started for agents
+
+**Paste this for a first real task:**
+
+```text
+Use Parachute to open https://2048game.com, make 10 moves and tell me the score. Do it in as few calls as you can: read the board with js, press the keys in the same script, and use waitfor, loop or on instead of calling again to check. If a call fails, read its [code] line, run "why", fix the script and try again.
+```
+
+| Slow: the model polls | Fast: one script does it |
+|---|---|
+| `click 400 300`, then a call for `shot`, then a call to click again | `click 400 300; waitfor await js('!!document.querySelector(".done")'); click 500 300` |
+| calling `key space` over and over | `loop jump every=30 : key space` |
+| calling `shot` until something appears | `on buy await near(740,350,'#e4b53a') :: click 743 349` |
 
 <details>
 <summary>For AI agents</summary>

@@ -24,7 +24,7 @@ You also need at least one screenshot (1280x800) and the privacy policy below at
 
 **Description:** Parachute connects an AI coding agent running on your computer to this browser, so it can open
 pages, click, type and play games when you ask it to. It works only with the free Parachute program running on
-the same computer (Windows). Click the toolbar icon or press Alt+Shift+X to stop the agent at once.
+the same computer (Windows or macOS). Click the toolbar icon or press Alt+Shift+X to stop the agent at once.
 
 **Single purpose:** Let a program on the same computer control browser tabs at the user's request.
 
