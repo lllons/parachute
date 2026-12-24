@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Parachute banners</title>
+<!-- One page for every image: banners.html#social | #square | #header | #readme. Render command: ../BRAND.md -->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0 }
+  body { background: #0B0F14; color: #E6EDF3; font: 400 24px/1.4 "Segoe UI", system-ui, sans-serif; overflow: hidden }
+  .b { position: relative; display: none; overflow: hidden;
+       background: radial-gradient(900px 600px at 85% 20%, #3DFFA21C, transparent 70%),
+                   linear-gradient(#22304255 1px, transparent 1px) 0 0 / 48px 48px,
+                   linear-gradient(90deg, #22304255 1px, transparent 1px) 0 0 / 48px 48px, #0B0F14 }
+  .b::after { content: ""; position: absolute; inset: 14px; border: 3px solid #3DFFA2; border-radius: 18px }
+  .name { display: flex; align-items: center; gap: 24px; font: 700 68px/1 "Cascadia Mono", Consolas, monospace; letter-spacing: .12em }
+  .name img { width: 92px; height: 92px }
+  h1 { font-size: 46px; line-height: 1.15; letter-spacing: -.01em }
+  p { color: #8B9BAD }
+  .stat { display: inline-flex; align-items: baseline; gap: 14px; font-weight: 700; font-size: 30px }
+  .stat b { font-size: 58px; line-height: 1; color: #3DFFA2 }
+  small { display: block; color: #8B9BAD; font-size: 17px }
+  .win { position: relative; background: #121923; border: 2px solid #223042; border-radius: 16px; box-shadow: 0 24px 60px #0009 }
+  .tabs { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 2px solid #223042; font-size: 18px; color: #8B9BAD }
+  .tabs .g { background: #3DFFA2; color: #0B0F14; font-weight: 700; border-radius: 7px; padding: 3px 11px; font-size: 16px; letter-spacing: .04em }
+  .tabs .t { border-bottom: 3px solid #3DFFA2; padding: 0 6px 2px; color: #E6EDF3 }
+  pre { font: 400 22px/1.75 "Cascadia Mono", Consolas, monospace; padding: 20px 26px 26px }
+  pre i { font-style: normal; color: #3DFFA2 }
+  pre u { text-decoration: none; color: #8B9BAD }
+  .ptr { position: absolute; right: 34px; bottom: -34px; z-index: 2; display: flex; align-items: flex-start }
+  .ptr svg { width: 46px; height: 58px; filter: drop-shadow(0 4px 8px #0009) }
+  .ptr span { margin: 34px 0 0 -6px; background: #3DFFA2; color: #0B0F14; font: 700 15px "Cascadia Mono", Consolas, monospace; border-radius: 6px; padding: 3px 9px }
+
+  /* GitHub social preview */
+  #social:target { display: grid; width: 1280px; height: 640px; grid-template-columns: 600px 1fr; gap: 44px; padding: 58px 62px; align-items: center }
+  #social .l > * + * { margin-top: 26px }
+  /* square post */
+  #square:target { display: flex; flex-direction: column; justify-content: center; width: 1080px; height: 1080px; padding: 80px; gap: 40px }
+  #square pre { font-size: 29px } #square h1 { font-size: 62px } #square p { font-size: 30px } #square small { font-size: 21px }
+  /* profile header: the bottom left stays empty, an avatar covers it */
+  #header:target { display: grid; width: 1500px; height: 500px; grid-template-columns: 690px 1fr; gap: 60px; padding: 46px 90px; align-items: center }
+  #header .l > * + * { margin-top: 22px }
+  /* README banner */
+  #readme:target { display: grid; width: 1280px; height: 360px; grid-template-columns: 640px 1fr; gap: 40px; padding: 40px 62px; align-items: center }
+  #readme .l > * + * { margin-top: 22px }
+  #readme pre { font-size: 19px; line-height: 1.6; padding: 12px 22px 18px } #readme .tabs { padding: 9px 16px } #readme .ptr { right: 10px; bottom: -40px }
+</style>
+
+<section class="b" id="social">
+  <div class="l">
+    <div class="name"><img src="../logo.svg" alt="">PARACHUTE</div>
+    <h1>Agents at the controls.</h1>
+    <p>Your AI agent drives your browser: one tool, short scripts, loops that run without the model.</p>
+    <div><div class="stat"><b>280%</b> faster than Claude in Chrome*</div><small>*Total time over six browser games, one run each. Method in the README.</small></div>
+  </div>
+  <div data-win></div>
+</section>
+
+<section class="b" id="square">
+  <div class="name"><img src="../logo.svg" alt="">PARACHUTE</div>
+  <h1>Agents at the controls.</h1>
+  <p>Your AI agent drives your browser: one tool, short scripts, loops that run without the model.</p>
+  <div data-win></div>
+  <div><div class="stat"><b>280%</b> faster than Claude in Chrome*</div><small>*Total time over six browser games, one run each. Method on GitHub: lllons/parachute</small></div>
+</section>
+
+<section class="b" id="header">
+  <div class="l">
+    <div class="name"><img src="../logo.svg" alt="">PARACHUTE</div>
+    <h1>Agents at the controls.</h1>
+    <p>Your AI agent drives your browser.</p>
+  </div>
+  <div data-win></div>
+</section>
+
+<section class="b" id="readme">
+  <div class="l">
+    <div class="name"><img src="../logo.svg" alt="">PARACHUTE</div>
+    <h1>Agents at the controls.</h1>
+  </div>
+  <div data-win></div>
+</section>
+
+<template id="win">
+  <div class="win">
+    <div class="tabs"><span class="g">AGENTWORKING</span><span class="t">play2048.co</span></div>
+<pre><i>tab</i> viewing
+<i>click</i> 400 300
+<i>waitfor</i> <u>await js('!!window.ready')</u>
+<i>loop</i> jump every=30 : key space</pre>
+    <div class="ptr"><svg viewBox="50 40 62 80"><path d="M54 42v61l16-14.5 11 25.5 9-3.5-11-25h22z" fill="#FFF" stroke="#0B0F14" stroke-width="5" stroke-linejoin="round"/></svg><span>AGENT</span></div>
+  </div>
+</template>
+<script>
+  for (const slot of document.querySelectorAll('[data-win]')) slot.append(win.content.cloneNode(true));
+</script>

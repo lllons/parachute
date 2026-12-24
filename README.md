@@ -1,4 +1,4 @@
-<img src="brand/logo.svg" width="64" alt="Parachute logo">
+<img src="brand/social/readme-banner.png" alt="Parachute: agents at the controls">
 
 # Parachute
 
